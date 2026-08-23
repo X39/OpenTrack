@@ -16,6 +16,7 @@ import dev.opentrack.app.ui.model.CalendarRangeUi
 import dev.opentrack.app.ui.model.CalendarSpanUi
 import dev.opentrack.app.ui.model.CalendarWeekStartUi
 import dev.opentrack.app.ui.model.TrackerBuilderAction
+import dev.opentrack.app.ui.model.TrackerGlyphUi
 import dev.opentrack.app.ui.model.TrackerKindUi
 import dev.opentrack.app.ui.theme.SignalPalette
 import java.time.Duration
@@ -153,6 +154,19 @@ class TrackerBuilderLogicTest {
         assertThat(definition.timestampCalendar.span).isEqualTo(CalendarSpan.ONE_WEEK)
         assertThat(definition.timestampCalendar.range).isEqualTo(CalendarRange.TWELVE_WEEKS)
         assertThat(definition.colorArgb).isEqualTo(SignalPalette.Sky.value.toLong())
+    }
+
+    @Test
+    fun `editing a tracker persists its selected icon and color`() {
+        val existing = StarterTemplates.instantiate(StarterTemplates.WEIGHT)
+        var state = TrackerBuilderLogic.initial(existing)
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.GlyphSelected(TrackerGlyphUi.WATER))
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.AccentSelected(SignalPalette.Coral))
+
+        val rebuilt = TrackerBuilderLogic.build(state, existing)
+
+        assertThat(rebuilt.iconKey).isEqualTo(TrackerGlyphUi.WATER.name)
+        assertThat(rebuilt.colorArgb).isEqualTo(SignalPalette.Coral.value.toLong())
     }
 
     @Test

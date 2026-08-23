@@ -382,6 +382,7 @@ sealed interface TrackerBuilderAction {
     data class NameChanged(val value: String) : TrackerBuilderAction
     data class KindSelected(val kind: TrackerKindUi) : TrackerBuilderAction
     data class PrecisionSelected(val precision: TimestampPrecisionUi) : TrackerBuilderAction
+    data class GlyphSelected(val glyph: TrackerGlyphUi) : TrackerBuilderAction
     data class AccentSelected(val accent: Color) : TrackerBuilderAction
     data class CalendarShowDayNumberChanged(val value: Boolean) : TrackerBuilderAction
     data class CalendarShowCountChanged(val value: Boolean) : TrackerBuilderAction

@@ -503,6 +503,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.presentationItems(
         }
     }
     item {
+        SectionHeader("Icon")
+        Text(
+            "Choose the symbol used in tracker lists, history, quick logging, and dashboard cards.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TrackerGlyphUi.entries.forEach { glyph ->
+                FilterChip(
+                    selected = state.glyph == glyph,
+                    onClick = { onAction(TrackerBuilderAction.GlyphSelected(glyph)) },
+                    label = { Text(glyph.label()) },
+                    leadingIcon = { TrackerGlyph(glyph, state.accent, null, Modifier.size(22.dp)) },
+                )
+            }
+        }
+    }
+    item {
         SectionHeader("Color")
         Text(
             "Use this color for calendar intensity, charts, and tracker highlights.",
@@ -915,6 +937,19 @@ private fun TrackerKindUi.defaultGlyph() = when (this) {
     TrackerKindUi.BOOLEAN -> TrackerGlyphUi.CHECK
     TrackerKindUi.COUNTER -> TrackerGlyphUi.COUNTER
     TrackerKindUi.DURATION -> TrackerGlyphUi.TIMER
+}
+
+private fun TrackerGlyphUi.label() = when (this) {
+    TrackerGlyphUi.PULSE -> "Pulse"
+    TrackerGlyphUi.SCALE -> "Scale"
+    TrackerGlyphUi.FITNESS -> "Fitness"
+    TrackerGlyphUi.MOOD -> "Mood"
+    TrackerGlyphUi.MEDICATION -> "Medication"
+    TrackerGlyphUi.SLEEP -> "Sleep"
+    TrackerGlyphUi.WATER -> "Water"
+    TrackerGlyphUi.TIMER -> "Timer"
+    TrackerGlyphUi.CHECK -> "Check"
+    TrackerGlyphUi.COUNTER -> "Counter"
 }
 
 private fun Int.signedLabel() = if (this >= 0) "+$this" else toString()

@@ -129,6 +129,7 @@ internal object TrackerBuilderLogic {
                 withDefaults(state.copy(kind = action.kind, selectedTemplateId = null, errorMessage = null))
             } else state
             is TrackerBuilderAction.PrecisionSelected -> state.copy(precision = action.precision)
+            is TrackerBuilderAction.GlyphSelected -> state.copy(glyph = action.glyph)
             is TrackerBuilderAction.AccentSelected -> state.copy(accent = action.accent)
             is TrackerBuilderAction.CalendarShowDayNumberChanged -> state.copy(calendarShowDayNumber = action.value)
             is TrackerBuilderAction.CalendarShowCountChanged -> state.copy(calendarShowCount = action.value)
