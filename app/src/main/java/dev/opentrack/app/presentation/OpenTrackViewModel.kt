@@ -31,6 +31,7 @@ import dev.opentrack.app.ui.model.BackupUiState
 import dev.opentrack.app.ui.model.ChartStyleUi
 import dev.opentrack.app.ui.model.DateRangeUi
 import dev.opentrack.app.ui.model.DetailTabUi
+import dev.opentrack.app.ui.model.DetailStatisticsModeUi
 import dev.opentrack.app.ui.model.OnboardingTemplateUi
 import dev.opentrack.app.ui.model.OnboardingUiState
 import dev.opentrack.app.ui.model.QuickLogAction
@@ -94,6 +95,7 @@ class OpenTrackViewModel(
                 UiModelMapper.detail(
                     tracker, snapshot.entries, local.detailTab, local.detailRange, clock,
                     userPreferences.weekStartsMonday,
+                    local.detailStatisticsMode,
                 )
             }
         }
@@ -146,7 +148,11 @@ class OpenTrackViewModel(
     fun selectTab(tab: MainTab) = update { it.copy(destination = AppDestination.Main(tab), message = null) }
 
     fun openTracker(trackerId: String) = update {
-        it.copy(destination = AppDestination.TrackerDetail(trackerId), detailTab = DetailTabUi.OVERVIEW)
+        it.copy(
+            destination = AppDestination.TrackerDetail(trackerId),
+            detailTab = DetailTabUi.OVERVIEW,
+            detailStatisticsMode = DetailStatisticsModeUi.JOINT,
+        )
     }
 
     fun createTracker() {
@@ -381,6 +387,8 @@ class OpenTrackViewModel(
     fun selectDetailTab(tab: DetailTabUi) = update { it.copy(detailTab = tab) }
 
     fun selectDetailRange(range: DateRangeUi) = update { it.copy(detailRange = range) }
+
+    fun selectDetailStatisticsMode(mode: DetailStatisticsModeUi) = update { it.copy(detailStatisticsMode = mode) }
 
     fun cycleTheme() {
         val next = when (state.value.preferences?.themeMode ?: ThemeMode.SYSTEM) {

@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import dev.opentrack.app.ui.model.CalendarGridUi
 import dev.opentrack.app.ui.model.ChartBarUi
 import dev.opentrack.app.ui.model.ChartPointUi
+import dev.opentrack.app.ui.model.ChartSeriesUi
 import dev.opentrack.app.ui.model.DistributionPartUi
 import kotlin.math.abs
 import kotlin.math.max
@@ -264,6 +266,124 @@ fun SignalLineChart(
 }
 
 @Composable
+fun SignalMultiLineChart(
+    series: List<ChartSeriesUi>,
+    summary: String,
+    startLabel: String,
+    endLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val visibleSeries = remember(series) {
+        series.map { it.copy(points = it.points.sortedBy { point -> point.x }) }
+            .filter { it.points.isNotEmpty() }
+    }
+    val allPoints = remember(visibleSeries) { visibleSeries.flatMap { it.points } }
+    var selectedX by remember(allPoints) { mutableStateOf(allPoints.maxOfOrNull { it.x }) }
+    val selectedValues = remember(visibleSeries, selectedX) {
+        visibleSeries.mapNotNull { item ->
+            item.points.firstOrNull { point -> point.x == selectedX }?.let { item to it }
+        }
+    }
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = buildString {
+                append(summary)
+                visibleSeries.forEach { item ->
+                    append(". ").append(item.label)
+                    item.unit?.takeIf { it.isNotBlank() }?.let { append(" in ").append(it) }
+                }
+            }
+        },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        selectedValues.firstOrNull()?.let { (_, point) ->
+            Text(point.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        selectedValues.forEach { (item, point) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(item.color))
+                    Text(item.label, style = MaterialTheme.typography.labelMedium)
+                }
+                Text(
+                    listOf(point.valueLabel, item.unit).filterNotNull().joinToString(" "),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = item.color,
+                )
+            }
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp)
+                .pointerInput(allPoints) {
+                    detectTapGestures { tap ->
+                        if (allPoints.isNotEmpty() && size.width > 0) {
+                            val minX = allPoints.minOf { it.x }
+                            val maxX = allPoints.maxOf { it.x }
+                            val tappedX = minX + (maxX - minX) * (tap.x / size.width).coerceIn(0f, 1f)
+                            selectedX = allPoints.minByOrNull { abs(it.x - tappedX) }?.x
+                        }
+                    }
+                },
+        ) {
+            val gridColor = Color.Gray.copy(alpha = 0.16f)
+            repeat(4) { index ->
+                val y = size.height * index / 3f
+                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            }
+            if (allPoints.isEmpty()) return@Canvas
+            val minX = allPoints.minOf { it.x }
+            val maxX = allPoints.maxOf { it.x }
+            val minY = allPoints.minOf { it.y }
+            val maxY = allPoints.maxOf { it.y }
+            visibleSeries.forEach { item ->
+                val coordinates = item.points.toOffsets(size.width, size.height, 8.dp.toPx(), minX, maxX, minY, maxY)
+                if (coordinates.size > 1) {
+                    drawPath(pathThrough(coordinates), item.color, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+                }
+                coordinates.forEachIndexed { index, coordinate ->
+                    val selected = item.points[index].x == selectedX
+                    drawCircle(
+                        color = item.color,
+                        radius = (if (selected) 4f else 2.5f).dp.toPx(),
+                        center = coordinate,
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(startLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(endLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        visibleSeries.chunked(2).forEach { rowSeries ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                rowSeries.forEach { item ->
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(item.color))
+                        Text(
+                            listOf(item.label, item.unit?.let { "($it)" }).filterNotNull().joinToString(" "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (rowSeries.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
 fun SignalBarChart(
     bars: List<ChartBarUi>,
     summary: String,
@@ -454,6 +574,25 @@ private fun List<ChartPointUi>.toOffsets(width: Float, height: Float, inset: Flo
     return map { point ->
         Offset(
             x = if (size == 1) width / 2f else ((point.x - minX) / xSpan) * width,
+            y = inset + (1f - ((point.y - minY) / ySpan)) * (height - inset * 2),
+        )
+    }
+}
+
+private fun List<ChartPointUi>.toOffsets(
+    width: Float,
+    height: Float,
+    inset: Float,
+    minX: Float,
+    maxX: Float,
+    minY: Float,
+    maxY: Float,
+): List<Offset> {
+    val xSpan = (maxX - minX).takeIf { abs(it) > 0.0001f } ?: 1f
+    val ySpan = (maxY - minY).takeIf { abs(it) > 0.0001f } ?: 1f
+    return map { point ->
+        Offset(
+            x = if (abs(maxX - minX) <= 0.0001f) width / 2f else ((point.x - minX) / xSpan) * width,
             y = inset + (1f - ((point.y - minY) / ySpan)) * (height - inset * 2),
         )
     }

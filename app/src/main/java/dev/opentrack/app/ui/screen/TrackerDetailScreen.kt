@@ -40,6 +40,7 @@ import dev.opentrack.app.ui.chart.SignalBarChart
 import dev.opentrack.app.ui.chart.SignalCalendarHeatmap
 import dev.opentrack.app.ui.chart.SignalDistributionBar
 import dev.opentrack.app.ui.chart.SignalLineChart
+import dev.opentrack.app.ui.chart.SignalMultiLineChart
 import dev.opentrack.app.ui.component.EntryRow
 import dev.opentrack.app.ui.component.QuickAddButton
 import dev.opentrack.app.ui.component.SectionHeader
@@ -49,6 +50,7 @@ import dev.opentrack.app.ui.component.TrackerGlyph
 import dev.opentrack.app.ui.model.DateRangeUi
 import dev.opentrack.app.ui.model.DetailChartUi
 import dev.opentrack.app.ui.model.DetailTabUi
+import dev.opentrack.app.ui.model.DetailStatisticsModeUi
 import dev.opentrack.app.ui.model.TrackerDetailUiState
 
 @Composable
@@ -59,6 +61,7 @@ fun TrackerDetailScreen(
     onEdit: (String) -> Unit,
     onTabSelected: (DetailTabUi) -> Unit,
     onRangeSelected: (DateRangeUi) -> Unit,
+    onStatisticsModeSelected: (DetailStatisticsModeUi) -> Unit,
     onOpenEntry: (String) -> Unit,
     onExportCsv: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -76,7 +79,7 @@ fun TrackerDetailScreen(
             TrackerDetailHeader(state, onQuickLog)
             DetailTabs(state.tab, onTabSelected)
             if (state.tab == DetailTabUi.OVERVIEW) {
-                OverviewContent(state, onRangeSelected)
+                OverviewContent(state, onRangeSelected, onStatisticsModeSelected)
             } else {
                 EntryContent(state, onOpenEntry)
             }
@@ -133,7 +136,16 @@ private fun DetailTabs(selected: DetailTabUi, onSelected: (DetailTabUi) -> Unit)
 }
 
 @Composable
-private fun OverviewContent(state: TrackerDetailUiState, onRangeSelected: (DateRangeUi) -> Unit) {
+private fun OverviewContent(
+    state: TrackerDetailUiState,
+    onRangeSelected: (DateRangeUi) -> Unit,
+    onStatisticsModeSelected: (DetailStatisticsModeUi) -> Unit,
+) {
+    val visibleCharts = when {
+        !state.jointStatisticsAvailable -> state.charts
+        state.statisticsMode == DetailStatisticsModeUi.JOINT -> state.charts.filterNot { it is DetailChartUi.Line }
+        else -> state.charts.filterNot { it is DetailChartUi.MultiLine }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -141,6 +153,11 @@ private fun OverviewContent(state: TrackerDetailUiState, onRangeSelected: (DateR
     ) {
         item {
             DateRangeSelector(state.range, onRangeSelected)
+        }
+        if (state.jointStatisticsAvailable) {
+            item {
+                StatisticsModeSelector(state.statisticsMode, onStatisticsModeSelected)
+            }
         }
         if (state.insights.isNotEmpty()) {
             item {
@@ -163,12 +180,31 @@ private fun OverviewContent(state: TrackerDetailUiState, onRangeSelected: (DateR
                 }
             }
         }
-        if (state.charts.isEmpty()) {
+        if (visibleCharts.isEmpty()) {
             item { SignalEmptyState("More signal needed", "Log a few entries and trends will appear here.") }
         } else {
-            itemsIndexed(state.charts, key = { index, chart -> "${chart.title}-$index" }) { _, chart ->
+            itemsIndexed(visibleCharts, key = { index, chart -> "${chart.title}-$index" }) { _, chart ->
                 DetailChartCard(chart, state.tracker.accent)
             }
+        }
+    }
+}
+
+@Composable
+private fun StatisticsModeSelector(
+    selected: DetailStatisticsModeUi,
+    onSelected: (DetailStatisticsModeUi) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DetailStatisticsModeUi.entries.forEach { mode ->
+            FilterChip(
+                selected = mode == selected,
+                onClick = { onSelected(mode) },
+                label = { Text(mode.label) },
+            )
         }
     }
 }
@@ -196,6 +232,7 @@ private fun DetailChartCard(chart: DetailChartUi, accent: androidx.compose.ui.gr
             Text(chart.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             when (chart) {
                 is DetailChartUi.Line -> SignalLineChart(chart.points, chart.summary, accent, chart.startLabel, chart.endLabel, Modifier.fillMaxWidth())
+                is DetailChartUi.MultiLine -> SignalMultiLineChart(chart.series, chart.summary, chart.startLabel, chart.endLabel, Modifier.fillMaxWidth())
                 is DetailChartUi.Bars -> SignalBarChart(chart.bars, chart.summary, accent, Modifier.fillMaxWidth())
                 is DetailChartUi.Distribution -> SignalDistributionBar(chart.parts, chart.summary, Modifier.fillMaxWidth())
                 is DetailChartUi.Calendar -> SignalCalendarHeatmap(chart.grid, chart.summary, accent, Modifier.fillMaxWidth())

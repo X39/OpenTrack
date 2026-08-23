@@ -9,6 +9,7 @@ import dev.opentrack.app.ui.model.DashboardEditorUiState
 import dev.opentrack.app.ui.model.DashboardUiState
 import dev.opentrack.app.ui.model.DateRangeUi
 import dev.opentrack.app.ui.model.DetailTabUi
+import dev.opentrack.app.ui.model.DetailStatisticsModeUi
 import dev.opentrack.app.ui.model.HistoryUiState
 import dev.opentrack.app.ui.model.OnboardingUiState
 import dev.opentrack.app.ui.model.QuickLogUiState
@@ -79,6 +80,7 @@ internal data class InteractionState(
     val historyRange: DateRangeUi? = null,
     val detailTab: DetailTabUi = DetailTabUi.OVERVIEW,
     val detailRange: DateRangeUi = DateRangeUi.MONTH,
+    val detailStatisticsMode: DetailStatisticsModeUi = DetailStatisticsModeUi.JOINT,
     val showArchived: Boolean = false,
     val builder: TrackerBuilderUiState? = null,
     val quickLog: QuickLogDraft? = null,

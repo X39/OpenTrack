@@ -28,6 +28,7 @@ import dev.opentrack.app.ui.model.CalendarDayUi
 import dev.opentrack.app.ui.model.CalendarGridUi
 import dev.opentrack.app.ui.model.ChartBarUi
 import dev.opentrack.app.ui.model.ChartPointUi
+import dev.opentrack.app.ui.model.ChartSeriesUi
 import dev.opentrack.app.ui.model.ChartStyleUi
 import dev.opentrack.app.ui.model.DashboardEditorItemUi
 import dev.opentrack.app.ui.model.DashboardEditorUiState
@@ -35,6 +36,7 @@ import dev.opentrack.app.ui.model.DashboardUiState
 import dev.opentrack.app.ui.model.DashboardWidgetUi
 import dev.opentrack.app.ui.model.DateRangeUi
 import dev.opentrack.app.ui.model.DetailChartUi
+import dev.opentrack.app.ui.model.DetailStatisticsModeUi
 import dev.opentrack.app.ui.model.DistributionPartUi
 import dev.opentrack.app.ui.model.EntryUi
 import dev.opentrack.app.ui.model.HistoryDayUi
@@ -189,6 +191,7 @@ internal object UiModelMapper {
         range: DateRangeUi,
         clock: Clock,
         weekStartsMonday: Boolean = true,
+        statisticsMode: DetailStatisticsModeUi = DetailStatisticsModeUi.JOINT,
     ): TrackerDetailUiState {
         val today = LocalDate.now(clock)
         val entries = filterRange(allEntries.filter { it.trackerId == definition.id }, range, today)
@@ -197,6 +200,7 @@ internal object UiModelMapper {
         val summary = trackerSummaries(listOf(definition), allEntries, true, clock).single()
         val numeric = entries.mapNotNull { it.numericValue(definition) }
         val charts = detailCharts(definition, entries, today, weekStartsMonday)
+        val jointStatisticsAvailable = charts.any { it is DetailChartUi.MultiLine }
         val insights = buildList {
             add(InsightUi("Entries", entries.size.toString()))
             if (numeric.isNotEmpty()) {
@@ -211,6 +215,8 @@ internal object UiModelMapper {
             tracker = summary,
             tab = tab,
             range = range,
+            statisticsMode = if (jointStatisticsAvailable) statisticsMode else DetailStatisticsModeUi.INDIVIDUAL,
+            jointStatisticsAvailable = jointStatisticsAvailable,
             headline = latest?.primaryValue(definition) ?: "No entries yet",
             headlineContext = latest?.recordedAt?.fullLabel(today) ?: "Tap + to record your first entry",
             insights = insights,
@@ -500,13 +506,11 @@ internal object UiModelMapper {
                 ),
             )
         }
-        TrackerKind.ENUM -> {
+        TrackerKind.ENUM -> withJointChart(buildList {
             val parts = distribution(tracker, entries)
-            buildList {
-                if (parts.isNotEmpty()) add(DetailChartUi.Distribution("Distribution", "${entries.size} entries", parts))
-                tracker.fields.firstOrNull { it.archivedAt == null }?.let { addAll(enumPayloadCharts(it, entries)) }
-            }
-        }
+            if (parts.isNotEmpty()) add(DetailChartUi.Distribution("Distribution", "${entries.size} entries", parts))
+            tracker.fields.firstOrNull { it.archivedAt == null }?.let { addAll(enumPayloadCharts(it, entries)) }
+        })
         TrackerKind.RADIO -> {
             val field = tracker.fields.firstOrNull { it.archivedAt == null }
             val parts = distribution(tracker, entries)
@@ -526,7 +530,7 @@ internal object UiModelMapper {
                 calendar(entries, today, tracker.timestampCalendar, weekStartsMonday),
             ),
         )
-        TrackerKind.GROUP -> groupDetailCharts(tracker, entries, today, weekStartsMonday)
+        TrackerKind.GROUP -> withJointChart(groupDetailCharts(tracker, entries, today, weekStartsMonday))
     }
 
     private fun groupDetailCharts(
@@ -563,6 +567,8 @@ internal object UiModelMapper {
                                     points = points,
                                     startLabel = points.first().label,
                                     endLabel = points.last().label,
+                                    seriesId = field.id,
+                                    unit = field.unit,
                                 ),
                             )
                         }
@@ -656,6 +662,8 @@ internal object UiModelMapper {
                 points = points,
                 startLabel = points.first().label,
                 endLabel = points.last().label,
+                seriesId = "${field.id}:${option.id}",
+                unit = option.payloadUnit,
             )
         }
 
@@ -664,18 +672,17 @@ internal object UiModelMapper {
         option: ChoiceOption,
         entries: List<TrackerEntry>,
     ): List<ChartPointUi> {
-        var pointIndex = 0
-        return entries.mapNotNull { entry ->
-            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapNotNull null
-            if (choice.optionId != option.id) return@mapNotNull null
+        return entries.mapIndexedNotNull { entryIndex, entry ->
+            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapIndexedNotNull null
+            if (choice.optionId != option.id) return@mapIndexedNotNull null
             val value = when (val payload = choice.payload) {
                 is FieldValue.Decimal -> payload.value
                 is FieldValue.Integer -> payload.value.toDouble()
                 is FieldValue.DurationValue -> payload.value.toDisplayAmount(option.payloadUnit)
                 else -> null
-            } ?: return@mapNotNull null
+            } ?: return@mapIndexedNotNull null
             ChartPointUi(
-                x = pointIndex++.toFloat(),
+                x = entryIndex.toFloat(),
                 y = value.toFloat(),
                 label = entry.recordedAt.localDate.toString(),
                 valueLabel = formatNumber(value, field.decimalPlaces),
@@ -684,12 +691,11 @@ internal object UiModelMapper {
     }
 
     private fun radioScoreChart(field: TrackerField, entries: List<TrackerEntry>): DetailChartUi.Line? {
-        var pointIndex = 0
-        val points = entries.mapNotNull { entry ->
-            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapNotNull null
-            val score = field.options.firstOrNull { it.id == choice.optionId }?.radioScore ?: return@mapNotNull null
+        val points = entries.mapIndexedNotNull { entryIndex, entry ->
+            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapIndexedNotNull null
+            val score = field.options.firstOrNull { it.id == choice.optionId }?.radioScore ?: return@mapIndexedNotNull null
             ChartPointUi(
-                x = pointIndex++.toFloat(),
+                x = entryIndex.toFloat(),
                 y = score.toFloat(),
                 label = entry.recordedAt.localDate.toString(),
                 valueLabel = formatNumber(score),
@@ -702,6 +708,7 @@ internal object UiModelMapper {
                 points = it,
                 startLabel = it.first().label,
                 endLabel = it.last().label,
+                seriesId = field.id,
             )
         }
     }
@@ -711,25 +718,61 @@ internal object UiModelMapper {
         entries: List<TrackerEntry>,
     ): List<ChartPointUi> {
         var runningTotal = 0.0
-        var pointIndex = 0
-        return entries.mapNotNull { entry ->
+        return entries.mapIndexedNotNull { entryIndex, entry ->
             val raw = when (val value = entry.values[field.id]) {
                 is FieldValue.Decimal -> value.value
                 is FieldValue.Integer -> value.value.toDouble()
                 is FieldValue.DurationValue -> value.value.toDisplayAmount(field.unit)
                 else -> null
-            } ?: return@mapNotNull null
+            } ?: return@mapIndexedNotNull null
             val plotted = if (field.kind == FieldKind.COUNTER) {
                 runningTotal += raw
                 runningTotal
             } else raw
             ChartPointUi(
-                x = pointIndex++.toFloat(),
+                x = entryIndex.toFloat(),
                 y = plotted.toFloat(),
                 label = entry.recordedAt.localDate.toString(),
                 valueLabel = formatNumber(plotted, field.decimalPlaces),
             )
         }
+    }
+
+    private fun withJointChart(charts: List<DetailChartUi>): List<DetailChartUi> {
+        val lines = charts.filterIsInstance<DetailChartUi.Line>()
+        if (lines.size < 2) return charts
+        val colors = listOf(
+            SignalPalette.Indigo,
+            SignalPalette.Moss,
+            SignalPalette.Coral,
+            SignalPalette.Sky,
+            SignalPalette.Lilac,
+            SignalPalette.Rose,
+            SignalPalette.Sun,
+        )
+        val series = lines.mapIndexed { index, line ->
+            ChartSeriesUi(
+                id = line.seriesId,
+                label = line.title,
+                unit = line.unit,
+                color = colors[index % colors.size],
+                points = line.points,
+            )
+        }
+        val allPoints = series.flatMap { it.points }
+        if (allPoints.isEmpty()) return charts
+        val first = allPoints.minBy { it.x }
+        val last = allPoints.maxBy { it.x }
+        val valueCount = allPoints.size
+        return listOf(
+            DetailChartUi.MultiLine(
+                title = "Joint progress",
+                summary = "$valueCount ${if (valueCount == 1) "value" else "values"} across ${series.size} series",
+                series = series,
+                startLabel = first.label,
+                endLabel = last.label,
+            ),
+        ) + charts
     }
 
     private fun distribution(

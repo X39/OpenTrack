@@ -24,6 +24,7 @@ import dev.opentrack.app.domain.model.TimestampCalendarConfig
 import dev.opentrack.app.ui.model.DateRangeUi
 import dev.opentrack.app.ui.model.DetailTabUi
 import dev.opentrack.app.ui.model.DetailChartUi
+import dev.opentrack.app.ui.model.DetailStatisticsModeUi
 import dev.opentrack.app.ui.model.WidgetChartUi
 import dev.opentrack.app.ui.model.ChartStyleUi
 import java.time.Clock
@@ -111,7 +112,7 @@ class UiModelMapperTest {
         )
 
         assertThat(detail.charts.map { it.title })
-            .containsExactly("Activity", "Weight", "Energy", "Energy trend", "Exercised")
+            .containsExactly("Joint progress", "Activity", "Weight", "Energy", "Energy trend", "Exercised")
             .inOrder()
     }
 
@@ -283,6 +284,95 @@ class UiModelMapperTest {
 
         assertThat(progress.summary).isEqualTo("2 values in kg")
         assertThat(progress.points.map { it.y }).containsExactly(60f, 67.5f).inOrder()
+        assertThat(detail.jointStatisticsAvailable).isFalse()
+        assertThat(detail.statisticsMode).isEqualTo(DetailStatisticsModeUi.INDIVIDUAL)
+    }
+
+    @Test
+    fun `workout payloads expose joint progress on one globally aligned timeline`() {
+        val bench = ChoiceOption(
+            id = "bench",
+            label = "Bench press",
+            payloadKind = EnumPayloadKind.DECIMAL,
+            payloadLabel = "Weight",
+            payloadUnit = "kg",
+        )
+        val pushUps = ChoiceOption(
+            id = "push-ups",
+            label = "Push-ups",
+            payloadKind = EnumPayloadKind.INTEGER,
+            payloadLabel = "Repetitions",
+            payloadUnit = "reps",
+        )
+        val exercise = TrackerField(
+            id = "exercise",
+            label = "Exercise",
+            kind = FieldKind.ENUM,
+            options = listOf(bench, pushUps),
+        )
+        val tracker = TrackerDefinition(
+            id = "workout",
+            name = "Workout",
+            kind = TrackerKind.ENUM,
+            fields = listOf(exercise),
+        )
+        val entries = listOf(
+            Triple("bench-1", LocalDate.of(2026, 8, 17), FieldValue.Choice(bench.id, FieldValue.Decimal(60.0))),
+            Triple("push-1", LocalDate.of(2026, 8, 18), FieldValue.Choice(pushUps.id, FieldValue.Integer(20))),
+            Triple("bench-2", LocalDate.of(2026, 8, 19), FieldValue.Choice(bench.id, FieldValue.Decimal(67.5))),
+        ).map { (id, date, value) ->
+            TrackerEntry(
+                id = id,
+                trackerId = tracker.id,
+                recordedAt = RecordedAt.Day(date),
+                values = mapOf(exercise.id to value),
+            )
+        }
+
+        val detail = UiModelMapper.detail(
+            tracker, entries, DetailTabUi.OVERVIEW, DateRangeUi.ALL, clock,
+        )
+        val joint = detail.charts.filterIsInstance<DetailChartUi.MultiLine>().single()
+
+        assertThat(detail.jointStatisticsAvailable).isTrue()
+        assertThat(detail.statisticsMode).isEqualTo(DetailStatisticsModeUi.JOINT)
+        assertThat(joint.summary).isEqualTo("3 values across 2 series")
+        assertThat(joint.startLabel).isEqualTo("2026-08-17")
+        assertThat(joint.endLabel).isEqualTo("2026-08-19")
+        assertThat(joint.series.map { it.label })
+            .containsExactly("Bench press · Weight", "Push-ups · Repetitions").inOrder()
+        assertThat(joint.series.map { it.unit }).containsExactly("kg", "reps").inOrder()
+        assertThat(joint.series.map { it.color }.distinct()).hasSize(2)
+        assertThat(joint.series.single { it.id == "exercise:bench" }.points.map { it.x })
+            .containsExactly(0f, 2f).inOrder()
+        assertThat(joint.series.single { it.id == "exercise:push-ups" }.points.map { it.x })
+            .containsExactly(1f)
+    }
+
+    @Test
+    fun `joint progress respects the selected date range and individual mode`() {
+        val first = ChoiceOption(id = "first", label = "First", payloadKind = EnumPayloadKind.DECIMAL, payloadUnit = "kg")
+        val second = ChoiceOption(id = "second", label = "Second", payloadKind = EnumPayloadKind.DECIMAL, payloadUnit = "kg")
+        val field = TrackerField(id = "exercise", label = "Exercise", kind = FieldKind.ENUM, options = listOf(first, second))
+        val tracker = TrackerDefinition(id = "workout", name = "Workout", kind = TrackerKind.ENUM, fields = listOf(field))
+        val entries = listOf(
+            TrackerEntry(trackerId = tracker.id, recordedAt = RecordedAt.Day(LocalDate.of(2026, 7, 1)), values = mapOf(field.id to FieldValue.Choice(first.id, FieldValue.Decimal(40.0)))),
+            TrackerEntry(trackerId = tracker.id, recordedAt = RecordedAt.Day(LocalDate.of(2026, 8, 18)), values = mapOf(field.id to FieldValue.Choice(first.id, FieldValue.Decimal(60.0)))),
+            TrackerEntry(trackerId = tracker.id, recordedAt = RecordedAt.Day(LocalDate.of(2026, 8, 19)), values = mapOf(field.id to FieldValue.Choice(second.id, FieldValue.Decimal(50.0)))),
+        )
+
+        val detail = UiModelMapper.detail(
+            tracker,
+            entries,
+            DetailTabUi.OVERVIEW,
+            DateRangeUi.WEEK,
+            clock,
+            statisticsMode = DetailStatisticsModeUi.INDIVIDUAL,
+        )
+        val joint = detail.charts.filterIsInstance<DetailChartUi.MultiLine>().single()
+
+        assertThat(detail.statisticsMode).isEqualTo(DetailStatisticsModeUi.INDIVIDUAL)
+        assertThat(joint.series.flatMap { it.points }.map { it.y }).containsExactly(60f, 50f)
     }
 
     @Test

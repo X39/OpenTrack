@@ -177,6 +177,7 @@ fun OpenTrackApp(
                             onEdit = viewModel::editTracker,
                             onTabSelected = viewModel::selectDetailTab,
                             onRangeSelected = viewModel::selectDetailRange,
+                            onStatisticsModeSelected = viewModel::selectDetailStatisticsMode,
                             onOpenEntry = viewModel::editEntry,
                             onExportCsv = onExportCsv,
                             modifier = screenModifier,

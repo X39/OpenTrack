@@ -223,6 +223,20 @@ enum class DateRangeUi(val label: String) {
 }
 
 @Immutable
+enum class DetailStatisticsModeUi(val label: String) {
+    JOINT("Joint"), INDIVIDUAL("Individual"),
+}
+
+@Immutable
+data class ChartSeriesUi(
+    val id: String,
+    val label: String,
+    val unit: String? = null,
+    val color: Color,
+    val points: List<ChartPointUi>,
+)
+
+@Immutable
 sealed interface DetailChartUi {
     val title: String
     val summary: String
@@ -232,6 +246,17 @@ sealed interface DetailChartUi {
         override val title: String,
         override val summary: String,
         val points: List<ChartPointUi>,
+        val startLabel: String,
+        val endLabel: String,
+        val seriesId: String = title,
+        val unit: String? = null,
+    ) : DetailChartUi
+
+    @Immutable
+    data class MultiLine(
+        override val title: String,
+        override val summary: String,
+        val series: List<ChartSeriesUi>,
         val startLabel: String,
         val endLabel: String,
     ) : DetailChartUi
@@ -266,6 +291,8 @@ data class TrackerDetailUiState(
     val tracker: TrackerSummaryUi,
     val tab: DetailTabUi = DetailTabUi.OVERVIEW,
     val range: DateRangeUi = DateRangeUi.MONTH,
+    val statisticsMode: DetailStatisticsModeUi = DetailStatisticsModeUi.JOINT,
+    val jointStatisticsAvailable: Boolean = false,
     val headline: String,
     val headlineContext: String,
     val insights: List<InsightUi> = emptyList(),
