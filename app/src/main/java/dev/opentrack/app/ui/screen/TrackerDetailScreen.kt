@@ -2,7 +2,6 @@ package dev.opentrack.app.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.heightIn
@@ -142,18 +140,7 @@ private fun OverviewContent(state: TrackerDetailUiState, onRangeSelected: (DateR
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DateRangeUi.entries.forEach { range ->
-                    FilterChip(
-                        selected = state.range == range,
-                        onClick = { onRangeSelected(range) },
-                        label = { Text(range.label) },
-                    )
-                }
-            }
+            DateRangeSelector(state.range, onRangeSelected)
         }
         if (state.insights.isNotEmpty()) {
             item {
@@ -182,6 +169,22 @@ private fun OverviewContent(state: TrackerDetailUiState, onRangeSelected: (DateR
             itemsIndexed(state.charts, key = { index, chart -> "${chart.title}-$index" }) { _, chart ->
                 DetailChartCard(chart, state.tracker.accent)
             }
+        }
+    }
+}
+
+@Composable
+private fun DateRangeSelector(selected: DateRangeUi, onSelected: (DateRangeUi) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DateRangeUi.entries.forEach { range ->
+            FilterChip(
+                selected = range == selected,
+                onClick = { onSelected(range) },
+                label = { Text(range.label) },
+            )
         }
     }
 }

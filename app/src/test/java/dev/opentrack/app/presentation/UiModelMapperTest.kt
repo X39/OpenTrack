@@ -37,6 +37,42 @@ class UiModelMapperTest {
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
 
     @Test
+    fun `detail date ranges update the visible statistics`() {
+        val field = TrackerField(id = "value", label = "Weight", kind = FieldKind.VALUE)
+        val tracker = TrackerDefinition(
+            id = "weight",
+            name = "Weight",
+            kind = TrackerKind.VALUE,
+            fields = listOf(field),
+        )
+        val entries = listOf(2L, 10L, 100L).map { ageInDays ->
+            TrackerEntry(
+                id = "entry-$ageInDays",
+                trackerId = tracker.id,
+                recordedAt = RecordedAt.Day(LocalDate.now(clock).minusDays(ageInDays)),
+                values = mapOf(field.id to FieldValue.Decimal(ageInDays.toDouble())),
+            )
+        }
+
+        val week = UiModelMapper.detail(
+            tracker, entries, DetailTabUi.OVERVIEW, DateRangeUi.WEEK, clock,
+        )
+        val month = UiModelMapper.detail(
+            tracker, entries, DetailTabUi.OVERVIEW, DateRangeUi.MONTH, clock,
+        )
+        val all = UiModelMapper.detail(
+            tracker, entries, DetailTabUi.OVERVIEW, DateRangeUi.ALL, clock,
+        )
+
+        assertThat(week.insights.first().value).isEqualTo("1")
+        assertThat(month.insights.first().value).isEqualTo("2")
+        assertThat(all.insights.first().value).isEqualTo("3")
+        assertThat((week.charts.single() as DetailChartUi.Line).points).hasSize(1)
+        assertThat((month.charts.single() as DetailChartUi.Line).points).hasSize(2)
+        assertThat((all.charts.single() as DetailChartUi.Line).points).hasSize(3)
+    }
+
+    @Test
     fun `group detail exposes activity and field specific charts`() {
         val value = TrackerField(id = "value", label = "Weight", kind = FieldKind.VALUE)
         val moodOption = ChoiceOption(id = "high", label = "High", radioScore = 3.0)
