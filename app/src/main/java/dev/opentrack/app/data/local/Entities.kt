@@ -14,6 +14,7 @@ import dev.opentrack.app.domain.model.DashboardWidgetKind
 import dev.opentrack.app.domain.model.EnumPayloadKind
 import dev.opentrack.app.domain.model.FieldKind
 import dev.opentrack.app.domain.model.QuickAddMode
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TimeBucket
 import dev.opentrack.app.domain.model.TimeRangePreset
 import dev.opentrack.app.domain.model.TimestampPrecision
@@ -66,6 +67,8 @@ data class TrackerFieldEntity(
     val unit: String?,
     val decimalPlaces: Int,
     val counterQuickDelta: Long,
+    @androidx.room.ColumnInfo(defaultValue = "'KEYBOARD'") val numericInputMode: NumericInputMode,
+    @androidx.room.ColumnInfo(defaultValue = "1.0") val numericInputStep: Double,
     val timestampPrecision: TimestampPrecision?,
     val archivedAtMillis: Long?,
 )
@@ -90,6 +93,8 @@ data class ChoiceOptionEntity(
     val payloadKind: EnumPayloadKind,
     val payloadLabel: String?,
     val payloadUnit: String?,
+    @androidx.room.ColumnInfo(defaultValue = "'KEYBOARD'") val numericInputMode: NumericInputMode,
+    @androidx.room.ColumnInfo(defaultValue = "1.0") val numericInputStep: Double,
     val archivedAtMillis: Long?,
 )
 

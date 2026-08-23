@@ -63,6 +63,7 @@ import dev.opentrack.app.ui.model.CalendarWeekStartUi
 import dev.opentrack.app.ui.model.BuilderOptionUi
 import dev.opentrack.app.ui.model.BuilderPayloadKindUi
 import dev.opentrack.app.ui.model.QuickLogModeUi
+import dev.opentrack.app.ui.model.NumericInputModeUi
 import dev.opentrack.app.ui.model.TimestampPrecisionUi
 import dev.opentrack.app.ui.model.TrackerBuilderAction
 import dev.opentrack.app.ui.model.TrackerBuilderUiState
@@ -152,6 +153,8 @@ fun TrackerBuilderScreen(
                     onPayloadKindChanged = { onAction(TrackerBuilderAction.OptionPayloadKindChanged(option.id, it)) },
                     onPayloadLabelChanged = { onAction(TrackerBuilderAction.OptionPayloadLabelChanged(option.id, it)) },
                     onPayloadUnitChanged = { onAction(TrackerBuilderAction.OptionPayloadUnitChanged(option.id, it)) },
+                    onNumericInputModeChanged = { onAction(TrackerBuilderAction.OptionNumericInputModeChanged(option.id, it)) },
+                    onNumericInputStepChanged = { onAction(TrackerBuilderAction.OptionNumericInputStepChanged(option.id, it)) },
                     allowPayload = state.kind == TrackerKindUi.CHOICE,
                     onDone = { onAction(TrackerBuilderAction.CloseOptionEditor) },
                 )
@@ -285,8 +288,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dataItems(
     onAction: (TrackerBuilderAction) -> Unit,
 ) {
     when (state.kind) {
-        TrackerKindUi.NUMBER -> item { UnitEditor(state, onAction, "Unit", "kg, km, mg…") }
-        TrackerKindUi.DURATION -> item { UnitEditor(state, onAction, "Display unit", "minutes") }
+        TrackerKindUi.NUMBER -> item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                UnitEditor(state, onAction, "Unit", "kg, km, mg…")
+                NumericInputControls(
+                    state.numericInputMode,
+                    state.numericInputStep,
+                    { onAction(TrackerBuilderAction.NumericInputModeChanged(it)) },
+                    { onAction(TrackerBuilderAction.NumericInputStepChanged(it)) },
+                )
+            }
+        }
+        TrackerKindUi.DURATION -> item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                UnitEditor(state, onAction, "Display unit", "minutes")
+                NumericInputControls(
+                    state.numericInputMode,
+                    state.numericInputStep,
+                    { onAction(TrackerBuilderAction.NumericInputModeChanged(it)) },
+                    { onAction(TrackerBuilderAction.NumericInputStepChanged(it)) },
+                )
+            }
+        }
         TrackerKindUi.CHOICE, TrackerKindUi.RATING -> {
             item {
                 SectionHeader(if (state.kind == TrackerKindUi.RATING) "Scale values" else "Choices")
@@ -691,6 +714,8 @@ private fun OptionEditor(
     onPayloadKindChanged: (BuilderPayloadKindUi) -> Unit,
     onPayloadLabelChanged: (String) -> Unit,
     onPayloadUnitChanged: (String) -> Unit,
+    onNumericInputModeChanged: (NumericInputModeUi) -> Unit,
+    onNumericInputStepChanged: (String) -> Unit,
     allowPayload: Boolean,
     onDone: () -> Unit,
 ) {
@@ -705,6 +730,8 @@ private fun OptionEditor(
             onPayloadKindChanged = onPayloadKindChanged,
             onPayloadLabelChanged = onPayloadLabelChanged,
             onPayloadUnitChanged = onPayloadUnitChanged,
+            onNumericInputModeChanged = onNumericInputModeChanged,
+            onNumericInputStepChanged = onNumericInputStepChanged,
             allowPayload = allowPayload,
         )
         Button(onClick = onDone, enabled = option.label.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Done") }
@@ -718,6 +745,8 @@ private fun OptionFields(
     onPayloadKindChanged: (BuilderPayloadKindUi) -> Unit,
     onPayloadLabelChanged: (String) -> Unit,
     onPayloadUnitChanged: (String) -> Unit,
+    onNumericInputModeChanged: (NumericInputModeUi) -> Unit,
+    onNumericInputStepChanged: (String) -> Unit,
     allowPayload: Boolean = true,
 ) {
     OutlinedTextField(
@@ -770,6 +799,13 @@ private fun OptionFields(
                     placeholder = { Text(if (option.payloadKind == BuilderPayloadKindUi.DURATION) "minutes" else "kg, reps…") },
                     enabled = !option.payloadKindLocked,
                     singleLine = true,
+                )
+                NumericInputControls(
+                    option.numericInputMode,
+                    option.numericInputStep,
+                    onNumericInputModeChanged,
+                    onNumericInputStepChanged,
+                    wholeNumber = option.payloadKind == BuilderPayloadKindUi.INTEGER,
                 )
             }
         }
@@ -841,6 +877,13 @@ private fun FieldEditor(field: BuilderFieldUi, onAction: (TrackerBuilderAction) 
                 } else null,
                 singleLine = true,
             )
+            NumericInputControls(
+                field.numericInputMode,
+                field.numericInputStep,
+                { onAction(TrackerBuilderAction.FieldNumericInputModeChanged(field.id, it)) },
+                { onAction(TrackerBuilderAction.FieldNumericInputStepChanged(field.id, it)) },
+                wholeNumber = field.kind == BuilderFieldKindUi.COUNTER,
+            )
         }
         if (field.kind == BuilderFieldKindUi.CHOICE || field.kind == BuilderFieldKindUi.RATING) {
             SectionHeader(if (field.kind == BuilderFieldKindUi.CHOICE) "Choices" else "Scale values")
@@ -859,6 +902,8 @@ private fun FieldEditor(field: BuilderFieldUi, onAction: (TrackerBuilderAction) 
                             onPayloadKindChanged = { onAction(TrackerBuilderAction.FieldOptionPayloadKindChanged(field.id, option.id, it)) },
                             onPayloadLabelChanged = { onAction(TrackerBuilderAction.FieldOptionPayloadLabelChanged(field.id, option.id, it)) },
                             onPayloadUnitChanged = { onAction(TrackerBuilderAction.FieldOptionPayloadUnitChanged(field.id, option.id, it)) },
+                            onNumericInputModeChanged = { onAction(TrackerBuilderAction.FieldOptionNumericInputModeChanged(field.id, option.id, it)) },
+                            onNumericInputStepChanged = { onAction(TrackerBuilderAction.FieldOptionNumericInputStepChanged(field.id, option.id, it)) },
                             allowPayload = field.kind == BuilderFieldKindUi.CHOICE,
                         )
                     }
@@ -878,6 +923,39 @@ private fun FieldEditor(field: BuilderFieldUi, onAction: (TrackerBuilderAction) 
             enabled = field.label.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Done") }
+    }
+}
+
+@Composable
+private fun NumericInputControls(
+    mode: NumericInputModeUi,
+    step: String,
+    onModeChanged: (NumericInputModeUi) -> Unit,
+    onStepChanged: (String) -> Unit,
+    wholeNumber: Boolean = false,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Input method", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumericInputModeUi.entries.forEach { value ->
+                FilterChip(
+                    selected = mode == value,
+                    onClick = { onModeChanged(value) },
+                    label = { Text(value.label) },
+                )
+            }
+        }
+        if (mode == NumericInputModeUi.STEPPER) {
+            OutlinedTextField(
+                value = step,
+                onValueChange = onStepChanged,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Step size") },
+                supportingText = { Text("Each tap or swipe changes the value by this amount.") },
+                keyboardOptions = KeyboardOptions(keyboardType = if (wholeNumber) KeyboardType.Number else KeyboardType.Decimal),
+                singleLine = true,
+            )
+        }
     }
 }
 

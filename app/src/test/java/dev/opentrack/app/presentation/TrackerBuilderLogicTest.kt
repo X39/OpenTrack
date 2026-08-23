@@ -7,6 +7,7 @@ import dev.opentrack.app.domain.model.CalendarSpan
 import dev.opentrack.app.domain.model.CalendarWeekStart
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.QuickAddMode
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerField
 import dev.opentrack.app.domain.model.TrackerKind
@@ -134,6 +135,24 @@ class TrackerBuilderLogicTest {
 
         assertThat(metric.fields.single().options.first().payloadUnit).isEqualTo("kg")
         assertThat(imperial.fields.single().options.first().payloadUnit).isEqualTo("lb")
+        assertThat(metric.fields.single().options.first().numericInputMode).isEqualTo(NumericInputMode.STEPPER)
+        assertThat(metric.fields.single().options.first().numericInputStep).isEqualTo(2.5)
+        assertThat(imperial.fields.single().options.first().numericInputStep).isEqualTo(5.0)
+        assertThat(metric.fields.single().options.last().numericInputStep).isEqualTo(1.0)
+    }
+
+    @Test
+    fun `builder persists configurable numeric input`() {
+        var state = TrackerBuilderLogic.fromTemplate(StarterTemplates.WEIGHT, clock = clock)
+        state = TrackerBuilderLogic.reduce(
+            state,
+            TrackerBuilderAction.NumericInputModeChanged(dev.opentrack.app.ui.model.NumericInputModeUi.STEPPER),
+        )
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.NumericInputStepChanged("0,5"))
+
+        val definition = TrackerBuilderLogic.build(state)
+        assertThat(definition.fields.single().numericInputMode).isEqualTo(NumericInputMode.STEPPER)
+        assertThat(definition.fields.single().numericInputStep).isEqualTo(0.5)
     }
 
     @Test

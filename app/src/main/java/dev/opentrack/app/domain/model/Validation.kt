@@ -120,6 +120,7 @@ object DomainValidator {
     private fun validateField(field: TrackerField) {
         check(field.id.isNotBlank(), "Field id is required")
         check(field.decimalPlaces in 0..12, "Decimal places must be between 0 and 12")
+        validateNumericInput(field.numericInputMode, field.numericInputStep, field.kind)
         if (field.kind == FieldKind.TIMESTAMP) {
             check(field.timestampPrecision != null, "Timestamp fields need a precision")
         }
@@ -137,9 +138,26 @@ object DomainValidator {
                     check(option.radioScore?.isFinite() == true, "Radio options need a finite score")
                     check(option.payloadKind == EnumPayloadKind.NONE, "Radio options cannot carry payloads")
                 }
+                validateNumericInput(option.numericInputMode, option.numericInputStep, option.payloadKind)
             }
         } else {
             check(field.options.isEmpty(), "Only enum and radio fields can have options")
+        }
+    }
+
+    private fun validateNumericInput(mode: NumericInputMode, step: Double, kind: FieldKind) {
+        check(step.isFinite() && step > 0.0, "Numeric input step must be positive and finite")
+        if (mode == NumericInputMode.STEPPER) {
+            check(kind in setOf(FieldKind.VALUE, FieldKind.COUNTER, FieldKind.DURATION), "Step controls require a numeric field")
+            if (kind == FieldKind.COUNTER) check(step % 1.0 == 0.0, "Counter step must be a whole number")
+        }
+    }
+
+    private fun validateNumericInput(mode: NumericInputMode, step: Double, kind: EnumPayloadKind) {
+        check(step.isFinite() && step > 0.0, "Numeric input step must be positive and finite")
+        if (mode == NumericInputMode.STEPPER) {
+            check(kind in setOf(EnumPayloadKind.DECIMAL, EnumPayloadKind.INTEGER, EnumPayloadKind.DURATION), "Step controls require a numeric payload")
+            if (kind == EnumPayloadKind.INTEGER) check(step % 1.0 == 0.0, "Integer step must be a whole number")
         }
     }
 

@@ -4,6 +4,7 @@ import dev.opentrack.app.domain.model.EnumPayloadKind
 import dev.opentrack.app.domain.model.FieldKind
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.RecordedAt
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerEntry
 import dev.opentrack.app.ui.model.BuilderFieldKindUi
@@ -12,6 +13,8 @@ import dev.opentrack.app.ui.model.QuickLogAction
 import dev.opentrack.app.ui.model.QuickLogFieldUi
 import dev.opentrack.app.ui.model.QuickLogOptionUi
 import dev.opentrack.app.ui.model.QuickLogUiState
+import dev.opentrack.app.ui.model.NumericInputModeUi
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
 
@@ -20,6 +23,7 @@ internal object QuickLogLogic {
         tracker: TrackerDefinition,
         existing: TrackerEntry? = null,
         clock: Clock = Clock.systemDefaultZone(),
+        recentEntries: List<TrackerEntry> = emptyList(),
     ): QuickLogDraft {
         val activeFields = tracker.fields.filter { it.archivedAt == null }.sortedBy { it.order }
         val first = activeFields.firstOrNull()
@@ -32,7 +36,19 @@ internal object QuickLogLogic {
             } else null
             value?.let { field.id to it }
         }.toMap()
-        val firstValue = first?.let { existing?.values?.get(it.id) }
+        val latestEntry = recentEntries.asSequence()
+            .filter { it.trackerId == tracker.id }
+            .maxByOrNull { it.recordedSortKey() }
+        val suggestedFirstValue = first?.let { field ->
+            latestEntry?.values?.get(field.id)?.takeIf { value ->
+                when (value) {
+                    is FieldValue.Choice -> field.options.firstOrNull { it.id == value.optionId }
+                        ?.numericInputMode == NumericInputMode.STEPPER
+                    else -> field.numericInputMode == NumericInputMode.STEPPER
+                }
+            }
+        }
+        val firstValue = first?.let { existing?.values?.get(it.id) } ?: if (existing == null) suggestedFirstValue else null
         val selectedOptionId = (firstValue as? FieldValue.Choice)?.optionId
         val options = when (first?.kind) {
             FieldKind.ENUM, FieldKind.RADIO -> first.options.filter { it.archivedAt == null }.map {
@@ -43,6 +59,8 @@ internal object QuickLogLogic {
                     selected = it.id == selectedOptionId,
                     payloadKind = it.payloadKind.toUi(),
                     payloadUnit = it.payloadUnit,
+                    numericInputMode = it.numericInputMode.toUi(),
+                    numericInputStep = it.numericInputStep,
                 )
             }
             FieldKind.BOOLEAN -> listOf(
@@ -81,6 +99,8 @@ internal object QuickLogLogic {
                                 selected = selectedId == option.id,
                                 payloadKind = option.payloadKind.toUi(),
                                 payloadUnit = option.payloadUnit,
+                                numericInputMode = option.numericInputMode.toUi(),
+                                numericInputStep = option.numericInputStep,
                             )
                         }
                         FieldKind.BOOLEAN -> listOf(
@@ -92,6 +112,8 @@ internal object QuickLogLogic {
                     placeholder = placeholder(field.kind),
                     required = field.required,
                     suffix = field.unit,
+                    numericInputMode = field.numericInputMode.toUi(),
+                    numericInputStep = field.numericInputStep,
                 )
             }
         } else emptyList()
@@ -104,6 +126,8 @@ internal object QuickLogLogic {
             timestampLabel = recordedAt.fullLabel(),
             value = value,
             unit = first?.unit,
+            numericInputMode = first?.numericInputMode?.toUi() ?: NumericInputModeUi.KEYBOARD,
+            numericInputStep = first?.numericInputStep ?: 1.0,
             options = options,
             fields = fields,
             counterDelta = (firstValue as? FieldValue.Integer)?.value?.toInt()
@@ -118,6 +142,7 @@ internal object QuickLogLogic {
             editingEntryId = existing?.id,
             recordedAt = recordedAt,
             fieldTimestamps = fieldTimestamps,
+            optionValues = buildOptionValues(first, existing, recentEntries, value, selectedOptionId),
         )
         return draft.copy(ui = validate(draft))
     }
@@ -138,7 +163,12 @@ internal object QuickLogLogic {
                 errorMessage = null,
             )
             is QuickLogAction.ValueChanged -> current.copy(value = action.value, errorMessage = null)
+            is QuickLogAction.ValueStepped -> current.copy(
+                value = stepStandalone(draft, action.direction),
+                errorMessage = null,
+            )
             is QuickLogAction.OptionSelected -> current.copy(
+                value = draft.optionValues[action.id].orEmpty(),
                 options = current.options.map { it.copy(selected = it.id == action.id) },
                 errorMessage = null,
             )
@@ -146,10 +176,20 @@ internal object QuickLogLogic {
                 fields = current.fields.map { if (it.id == action.id) it.copy(value = action.value, error = null) else it },
                 errorMessage = null,
             )
+            is QuickLogAction.FieldStepped -> current.copy(
+                fields = current.fields.map { field ->
+                    if (field.id == action.id) field.copy(value = stepField(draft, field, action.direction), error = null) else field
+                },
+                errorMessage = null,
+            )
             is QuickLogAction.FieldOptionSelected -> current.copy(
                 fields = current.fields.map { field ->
                     if (field.id == action.fieldId) {
-                        field.copy(options = field.options.map { it.copy(selected = it.id == action.optionId) }, error = null)
+                        field.copy(
+                            value = draft.optionValues[action.optionId].orEmpty(),
+                            options = field.options.map { it.copy(selected = it.id == action.optionId) },
+                            error = null,
+                        )
                     } else field
                 },
                 errorMessage = null,
@@ -164,7 +204,17 @@ internal object QuickLogLogic {
             )
             is QuickLogAction.NoteChanged -> current.copy(note = action.value)
         }
-        val nextDraft = draft.copy(ui = next)
+        val previousSelected = current.options.firstOrNull { it.selected }?.id
+        val selected = next.options.firstOrNull { it.selected }?.id
+        val optionValues = draft.optionValues.toMutableMap().apply {
+            if (previousSelected != null) put(previousSelected, current.value)
+            if (selected != null) put(selected, next.value)
+            current.fields.zip(next.fields).forEach { (before, after) ->
+                before.options.firstOrNull { it.selected }?.id?.let { put(it, before.value) }
+                after.options.firstOrNull { it.selected }?.id?.let { put(it, after.value) }
+            }
+        }
+        val nextDraft = draft.copy(ui = next, optionValues = optionValues)
         return nextDraft.copy(ui = validate(nextDraft))
     }
 
@@ -312,6 +362,80 @@ internal object QuickLogLogic {
         EnumPayloadKind.INTEGER -> BuilderPayloadKindUi.INTEGER
         EnumPayloadKind.DURATION -> BuilderPayloadKindUi.DURATION
         EnumPayloadKind.TEXT -> BuilderPayloadKindUi.TEXT
+    }
+
+    private fun NumericInputMode.toUi() = when (this) {
+        NumericInputMode.KEYBOARD -> NumericInputModeUi.KEYBOARD
+        NumericInputMode.STEPPER -> NumericInputModeUi.STEPPER
+    }
+
+    private fun buildOptionValues(
+        field: dev.opentrack.app.domain.model.TrackerField?,
+        existing: TrackerEntry?,
+        recentEntries: List<TrackerEntry>,
+        initialValue: String,
+        selectedOptionId: String?,
+    ): Map<String, String> {
+        if (field?.kind != FieldKind.ENUM) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        recentEntries.asSequence().sortedByDescending { it.recordedSortKey() }.forEach { entry ->
+            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@forEach
+            choice.payload?.editable()?.let { result.putIfAbsent(choice.optionId, it) }
+        }
+        val existingChoice = existing?.values?.get(field.id) as? FieldValue.Choice
+        existingChoice?.payload?.editable()?.let { result[existingChoice.optionId] = it }
+        if (selectedOptionId != null) result[selectedOptionId] = initialValue
+        return result
+    }
+
+    private fun stepStandalone(draft: QuickLogDraft, direction: Int): String {
+        val field = draft.tracker.fields.first { it.archivedAt == null }
+        val selected = draft.ui.options.firstOrNull { it.selected }?.id
+        val option = selected?.let { id -> field.options.firstOrNull { it.id == id } }
+        return if (option != null) {
+            stepped(draft.ui.value, direction, option.numericInputStep, option.payloadKind, option.payloadUnit)
+        } else stepped(draft.ui.value, direction, field.numericInputStep, field.kind, field.unit)
+    }
+
+    private fun stepField(draft: QuickLogDraft, uiField: QuickLogFieldUi, direction: Int): String {
+        val field = draft.tracker.fields.first { it.id == uiField.id }
+        val selected = uiField.options.firstOrNull { it.selected }?.id
+        val option = selected?.let { id -> field.options.firstOrNull { it.id == id } }
+        return if (option != null) {
+            stepped(uiField.value, direction, option.numericInputStep, option.payloadKind, option.payloadUnit)
+        } else stepped(uiField.value, direction, field.numericInputStep, field.kind, field.unit)
+    }
+
+    private fun stepped(raw: String, direction: Int, step: Double, kind: FieldKind, unit: String?): String =
+        stepped(raw, direction, step, when (kind) {
+            FieldKind.COUNTER -> EnumPayloadKind.INTEGER
+            FieldKind.DURATION -> EnumPayloadKind.DURATION
+            else -> EnumPayloadKind.DECIMAL
+        }, unit)
+
+    private fun stepped(raw: String, direction: Int, step: Double, kind: EnumPayloadKind, unit: String?): String {
+        val current = raw.trim().replace(',', '.').toBigDecimalOrNull() ?: if (kind == EnumPayloadKind.DURATION && raw.isNotBlank()) {
+            durationAmount(parseDuration(raw, unit), unit)
+        } else BigDecimal.ZERO
+        var result = current.add(BigDecimal.valueOf(step).multiply(BigDecimal.valueOf(direction.toLong())))
+        if (kind == EnumPayloadKind.DURATION && result.signum() < 0) result = BigDecimal.ZERO
+        if (kind == EnumPayloadKind.INTEGER) result = result.setScale(0, java.math.RoundingMode.HALF_UP)
+        return result.stripTrailingZeros().toPlainString()
+    }
+
+    private fun durationAmount(value: Duration, unit: String?): BigDecimal {
+        val secondsPerUnit = when (unit?.trim()?.lowercase()) {
+            "s", "sec", "secs", "second", "seconds" -> 1.0
+            "h", "hr", "hrs", "hour", "hours" -> 3_600.0
+            "d", "day", "days" -> 86_400.0
+            else -> 60.0
+        }
+        return BigDecimal.valueOf(value.toMillis()).divide(BigDecimal.valueOf(secondsPerUnit * 1_000.0))
+    }
+
+    private fun TrackerEntry.recordedSortKey(): Long = when (val timestamp = recordedAt) {
+        is RecordedAt.DateTime -> timestamp.instant.toEpochMilli()
+        is RecordedAt.Day -> timestamp.localDate.toEpochDay() * 86_400_000L
     }
 
     private fun FieldValue.editable(): String = when (this) {

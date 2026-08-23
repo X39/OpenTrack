@@ -1,6 +1,7 @@
 package dev.opentrack.app.ui.screen
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +58,7 @@ import dev.opentrack.app.ui.model.QuickLogAction
 import dev.opentrack.app.ui.model.QuickLogFieldUi
 import dev.opentrack.app.ui.model.QuickLogOptionUi
 import dev.opentrack.app.ui.model.QuickLogUiState
+import dev.opentrack.app.ui.model.NumericInputModeUi
 import dev.opentrack.app.ui.model.TrackerKindUi
 
 @Composable
@@ -102,6 +106,8 @@ fun QuickLogSheet(
                             label = selected.supporting ?: selected.payloadKind.inputLabel(),
                             unit = selected.payloadUnit,
                             keyboardType = selected.payloadKind.keyboardType(),
+                            numericInputMode = selected.numericInputMode,
+                            numericInputStep = selected.numericInputStep,
                         )
                     }
                 }
@@ -175,7 +181,21 @@ private fun ValueBody(
     label: String = if (state.kind == TrackerKindUi.DURATION) "Duration" else "Value",
     unit: String? = state.unit,
     keyboardType: KeyboardType = KeyboardType.Decimal,
+    numericInputMode: NumericInputModeUi = state.numericInputMode,
+    numericInputStep: Double = state.numericInputStep,
 ) {
+    if (numericInputMode == NumericInputModeUi.STEPPER) {
+        NumericValueInput(
+            value = state.value,
+            label = label,
+            unit = unit,
+            step = numericInputStep,
+            onValueChange = { onAction(QuickLogAction.ValueChanged(it)) },
+            onStep = { onAction(QuickLogAction.ValueStepped(it)) },
+            keyboardType = keyboardType,
+        )
+        return
+    }
     OutlinedTextField(
         value = state.value,
         onValueChange = { onAction(QuickLogAction.ValueChanged(it)) },
@@ -283,16 +303,26 @@ private fun GroupField(field: QuickLogFieldUi, accent: Color, onAction: (QuickLo
                 field.options.firstOrNull {
                     it.selected && it.payloadKind != BuilderPayloadKindUi.NONE
                 }?.let { selected ->
-                    OutlinedTextField(
-                        value = field.value,
-                        onValueChange = { onAction(QuickLogAction.FieldChanged(field.id, it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(selected.supporting ?: selected.payloadKind.inputLabel()) },
-                        suffix = selected.payloadUnit?.let { suffix -> ({ Text(suffix) }) },
-                        isError = field.error != null,
-                        keyboardOptions = KeyboardOptions(keyboardType = selected.payloadKind.keyboardType()),
-                        singleLine = true,
-                    )
+                    if (selected.numericInputMode == NumericInputModeUi.STEPPER) {
+                        NumericValueInput(
+                            value = field.value,
+                            label = selected.supporting ?: selected.payloadKind.inputLabel(),
+                            unit = selected.payloadUnit,
+                            step = selected.numericInputStep,
+                            onValueChange = { onAction(QuickLogAction.FieldChanged(field.id, it)) },
+                            onStep = { onAction(QuickLogAction.FieldStepped(field.id, it)) },
+                            keyboardType = selected.payloadKind.keyboardType(),
+                        )
+                    } else OutlinedTextField(
+                            value = field.value,
+                            onValueChange = { onAction(QuickLogAction.FieldChanged(field.id, it)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(selected.supporting ?: selected.payloadKind.inputLabel()) },
+                            suffix = selected.payloadUnit?.let { suffix -> ({ Text(suffix) }) },
+                            isError = field.error != null,
+                            keyboardOptions = KeyboardOptions(keyboardType = selected.payloadKind.keyboardType()),
+                            singleLine = true,
+                        )
                 }
                 field.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
@@ -314,7 +344,18 @@ private fun GroupField(field: QuickLogFieldUi, accent: Color, onAction: (QuickLo
                 field.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
         }
-        else -> OutlinedTextField(
+        else -> if (field.numericInputMode == NumericInputModeUi.STEPPER && field.kind in setOf(
+                BuilderFieldKindUi.NUMBER, BuilderFieldKindUi.COUNTER, BuilderFieldKindUi.DURATION,
+            )
+        ) NumericValueInput(
+            value = field.value,
+            label = field.label + if (field.required) " *" else "",
+            unit = field.suffix,
+            step = field.numericInputStep,
+            onValueChange = { onAction(QuickLogAction.FieldChanged(field.id, it)) },
+            onStep = { onAction(QuickLogAction.FieldStepped(field.id, it)) },
+            keyboardType = if (field.kind == BuilderFieldKindUi.NUMBER) KeyboardType.Decimal else KeyboardType.Text,
+        ) else OutlinedTextField(
             value = field.value,
             onValueChange = { onAction(QuickLogAction.FieldChanged(field.id, it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -333,6 +374,80 @@ private fun GroupField(field: QuickLogFieldUi, accent: Color, onAction: (QuickLo
         )
     }
 }
+
+@Composable
+private fun NumericValueInput(
+    value: String,
+    label: String,
+    unit: String?,
+    step: Double,
+    onValueChange: (String) -> Unit,
+    onStep: (Int) -> Unit,
+    keyboardType: KeyboardType,
+) {
+    var typeInstead by remember(label) { mutableStateOf(false) }
+    var dragDistance by remember { mutableStateOf(0f) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(
+            modifier = Modifier.fillMaxWidth().pointerInput(step) {
+                detectHorizontalDragGestures(
+                    onDragEnd = { dragDistance = 0f },
+                    onDragCancel = { dragDistance = 0f },
+                ) { _, amount ->
+                    dragDistance += amount
+                    val threshold = 32.dp.toPx()
+                    while (dragDistance >= threshold) {
+                        onStep(1)
+                        dragDistance -= threshold
+                    }
+                    while (dragDistance <= -threshold) {
+                        onStep(-1)
+                        dragDistance += threshold
+                    }
+                }
+            },
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    listOf(value.ifBlank { "0" }, unit).filterNotNull().joinToString(" "),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text("Swipe left or right · step ${step.stepLabel()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = { onStep(-1) },
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                    ) { Icon(Icons.Rounded.Remove, "Decrease $label by ${step.stepLabel()}") }
+                    Button(
+                        onClick = { onStep(1) },
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                    ) { Icon(Icons.Rounded.Add, "Increase $label by ${step.stepLabel()}") }
+                }
+            }
+        }
+        TextButton(onClick = { typeInstead = !typeInstead }) {
+            Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(if (typeInstead) "Hide keyboard input" else "Type an exact value instead")
+        }
+        if (typeInstead) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Exact $label") },
+                suffix = unit?.let { suffix -> ({ Text(suffix) }) },
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                singleLine = true,
+            )
+        }
+    }
+}
+
+private fun Double.stepLabel() = java.math.BigDecimal.valueOf(this).stripTrailingZeros().toPlainString()
 
 private fun quickLogPrompt(kind: TrackerKindUi) = when (kind) {
     TrackerKindUi.MOMENT -> "Record that it happened"

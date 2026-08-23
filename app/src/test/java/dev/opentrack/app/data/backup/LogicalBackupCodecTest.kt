@@ -16,6 +16,7 @@ import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.RecordedAt
 import dev.opentrack.app.domain.model.TrackerEntry
 import dev.opentrack.app.domain.model.TimestampCalendarConfig
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.template.StarterTemplates
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -35,6 +36,9 @@ class LogicalBackupCodecTest {
             StarterTemplates.WEIGHT,
             clock = Clock.fixed(instant, ZoneOffset.UTC),
         ).copy(
+            fields = StarterTemplates.instantiate(StarterTemplates.WEIGHT).fields.map {
+                it.copy(numericInputMode = NumericInputMode.STEPPER, numericInputStep = 0.25)
+            },
             timestampCalendar = TimestampCalendarConfig(
                 showDayNumber = false,
                 showCount = true,
@@ -77,6 +81,7 @@ class LogicalBackupCodecTest {
 
         assertThat(decoded.trackerCount).isEqualTo(1)
         assertThat(decoded.entryCount).isEqualTo(1)
+        assertThat(decoded.formatVersion).isEqualTo(3)
         assertThat(decoded.snapshot).isEqualTo(original)
 
         val names = mutableListOf<String>()

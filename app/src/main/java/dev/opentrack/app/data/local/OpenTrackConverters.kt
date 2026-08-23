@@ -11,6 +11,7 @@ import dev.opentrack.app.domain.model.DashboardWidgetKind
 import dev.opentrack.app.domain.model.EnumPayloadKind
 import dev.opentrack.app.domain.model.FieldKind
 import dev.opentrack.app.domain.model.QuickAddMode
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TimeBucket
 import dev.opentrack.app.domain.model.TimeRangePreset
 import dev.opentrack.app.domain.model.TimestampPrecision
@@ -35,6 +36,8 @@ class OpenTrackConverters {
     @TypeConverter fun payloadKind(value: String?): EnumPayloadKind? = value?.let(EnumPayloadKind::valueOf)
     @TypeConverter fun quickAddMode(value: QuickAddMode?): String? = value?.name
     @TypeConverter fun quickAddMode(value: String?): QuickAddMode? = value?.let(QuickAddMode::valueOf)
+    @TypeConverter fun numericInputMode(value: NumericInputMode?): String? = value?.name
+    @TypeConverter fun numericInputMode(value: String?): NumericInputMode? = value?.let(NumericInputMode::valueOf)
     @TypeConverter fun timestampPresetMode(value: TimestampPresetMode?): String? = value?.name
     @TypeConverter fun timestampPresetMode(value: String?): TimestampPresetMode? = value?.let(TimestampPresetMode::valueOf)
     @TypeConverter fun widgetKind(value: DashboardWidgetKind?): String? = value?.name

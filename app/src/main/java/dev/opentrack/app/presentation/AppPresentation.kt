@@ -71,6 +71,7 @@ internal data class QuickLogDraft(
     val editingEntryId: String? = null,
     val recordedAt: RecordedAt? = null,
     val fieldTimestamps: Map<String, RecordedAt> = emptyMap(),
+    val optionValues: Map<String, String> = emptyMap(),
 )
 
 internal data class InteractionState(

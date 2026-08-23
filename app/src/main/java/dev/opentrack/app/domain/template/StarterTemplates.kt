@@ -3,6 +3,7 @@ package dev.opentrack.app.domain.template
 import dev.opentrack.app.domain.model.ChoiceOption
 import dev.opentrack.app.domain.model.EnumPayloadKind
 import dev.opentrack.app.domain.model.FieldKind
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerField
 import dev.opentrack.app.domain.model.TrackerKind
@@ -88,13 +89,14 @@ object StarterTemplates {
     }
 
     private fun workout(name: String, weightUnit: String, now: java.time.Instant): TrackerDefinition {
+        val weightStep = if (weightUnit.equals("lb", ignoreCase = true)) 5.0 else 2.5
         val field = TrackerField(
             label = "Exercise",
             kind = FieldKind.ENUM,
             options = listOf(
-                ChoiceOption(label = "Bench press", order = 0, payloadKind = EnumPayloadKind.DECIMAL, payloadLabel = "Weight", payloadUnit = weightUnit),
-                ChoiceOption(label = "Butterfly", order = 1, payloadKind = EnumPayloadKind.DECIMAL, payloadLabel = "Weight", payloadUnit = weightUnit),
-                ChoiceOption(label = "Push-ups", order = 2, payloadKind = EnumPayloadKind.INTEGER, payloadLabel = "Repetitions", payloadUnit = "reps"),
+                ChoiceOption(label = "Bench press", order = 0, payloadKind = EnumPayloadKind.DECIMAL, payloadLabel = "Weight", payloadUnit = weightUnit, numericInputMode = NumericInputMode.STEPPER, numericInputStep = weightStep),
+                ChoiceOption(label = "Butterfly", order = 1, payloadKind = EnumPayloadKind.DECIMAL, payloadLabel = "Weight", payloadUnit = weightUnit, numericInputMode = NumericInputMode.STEPPER, numericInputStep = weightStep),
+                ChoiceOption(label = "Push-ups", order = 2, payloadKind = EnumPayloadKind.INTEGER, payloadLabel = "Repetitions", payloadUnit = "reps", numericInputMode = NumericInputMode.STEPPER, numericInputStep = 1.0),
             ),
         )
         return TrackerDefinition(name = name, kind = TrackerKind.ENUM, iconKey = "fitness", fields = listOf(field), createdAt = now, updatedAt = now)

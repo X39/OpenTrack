@@ -337,6 +337,8 @@ data class BuilderOptionUi(
     val payloadKind: BuilderPayloadKindUi = BuilderPayloadKindUi.NONE,
     val payloadLabel: String = "",
     val payloadUnit: String = "",
+    val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
+    val numericInputStep: String = "1",
     val payloadKindLocked: Boolean = false,
 )
 
@@ -344,6 +346,11 @@ data class BuilderOptionUi(
 enum class BuilderPayloadKindUi(val label: String) {
     NONE("No payload"), NUMBER("Number"), INTEGER("Whole number"),
     DURATION("Duration"), TEXT("Short text"),
+}
+
+@Immutable
+enum class NumericInputModeUi(val label: String) {
+    KEYBOARD("Keyboard"), STEPPER("Step controls"),
 }
 
 @Immutable
@@ -360,6 +367,8 @@ data class BuilderFieldUi(
     val kind: BuilderFieldKindUi,
     val required: Boolean = false,
     val unit: String = "",
+    val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
+    val numericInputStep: String = "1",
     val options: List<BuilderOptionUi> = emptyList(),
     val structureLocked: Boolean = false,
     val requiredLocked: Boolean = false,
@@ -394,6 +403,8 @@ data class TrackerBuilderUiState(
     val quickLogMode: QuickLogModeUi = QuickLogModeUi.SMART,
     val quickPreset: String = "",
     val counterDelta: Int = 1,
+    val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
+    val numericInputStep: String = "1",
     val addToDashboard: Boolean = true,
     val editingOptionId: String? = null,
     val editingFieldId: String? = null,
@@ -422,6 +433,8 @@ sealed interface TrackerBuilderAction {
     data class QuickModeSelected(val mode: QuickLogModeUi) : TrackerBuilderAction
     data class QuickPresetChanged(val value: String) : TrackerBuilderAction
     data class CounterDeltaChanged(val value: Int) : TrackerBuilderAction
+    data class NumericInputModeChanged(val value: NumericInputModeUi) : TrackerBuilderAction
+    data class NumericInputStepChanged(val value: String) : TrackerBuilderAction
     data class AddToDashboardChanged(val value: Boolean) : TrackerBuilderAction
     data object AddOption : TrackerBuilderAction
     data class EditOption(val id: String) : TrackerBuilderAction
@@ -430,6 +443,8 @@ sealed interface TrackerBuilderAction {
     data class OptionPayloadKindChanged(val id: String, val value: BuilderPayloadKindUi) : TrackerBuilderAction
     data class OptionPayloadLabelChanged(val id: String, val value: String) : TrackerBuilderAction
     data class OptionPayloadUnitChanged(val id: String, val value: String) : TrackerBuilderAction
+    data class OptionNumericInputModeChanged(val id: String, val value: NumericInputModeUi) : TrackerBuilderAction
+    data class OptionNumericInputStepChanged(val id: String, val value: String) : TrackerBuilderAction
     data object CloseOptionEditor : TrackerBuilderAction
     data object AddField : TrackerBuilderAction
     data class EditField(val id: String) : TrackerBuilderAction
@@ -438,12 +453,16 @@ sealed interface TrackerBuilderAction {
     data class FieldKindChanged(val id: String, val value: BuilderFieldKindUi) : TrackerBuilderAction
     data class FieldRequiredChanged(val id: String, val value: Boolean) : TrackerBuilderAction
     data class FieldUnitChanged(val id: String, val value: String) : TrackerBuilderAction
+    data class FieldNumericInputModeChanged(val id: String, val value: NumericInputModeUi) : TrackerBuilderAction
+    data class FieldNumericInputStepChanged(val id: String, val value: String) : TrackerBuilderAction
     data class FieldAddOption(val fieldId: String) : TrackerBuilderAction
     data class FieldRemoveOption(val fieldId: String, val optionId: String) : TrackerBuilderAction
     data class FieldOptionLabelChanged(val fieldId: String, val optionId: String, val value: String) : TrackerBuilderAction
     data class FieldOptionPayloadKindChanged(val fieldId: String, val optionId: String, val value: BuilderPayloadKindUi) : TrackerBuilderAction
     data class FieldOptionPayloadLabelChanged(val fieldId: String, val optionId: String, val value: String) : TrackerBuilderAction
     data class FieldOptionPayloadUnitChanged(val fieldId: String, val optionId: String, val value: String) : TrackerBuilderAction
+    data class FieldOptionNumericInputModeChanged(val fieldId: String, val optionId: String, val value: NumericInputModeUi) : TrackerBuilderAction
+    data class FieldOptionNumericInputStepChanged(val fieldId: String, val optionId: String, val value: String) : TrackerBuilderAction
     data object CloseFieldEditor : TrackerBuilderAction
 }
 
@@ -455,6 +474,8 @@ data class QuickLogOptionUi(
     val selected: Boolean = false,
     val payloadKind: BuilderPayloadKindUi = BuilderPayloadKindUi.NONE,
     val payloadUnit: String? = null,
+    val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
+    val numericInputStep: Double = 1.0,
 )
 
 @Immutable
@@ -467,6 +488,8 @@ data class QuickLogFieldUi(
     val placeholder: String = "",
     val required: Boolean = false,
     val suffix: String? = null,
+    val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
+    val numericInputStep: Double = 1.0,
     val error: String? = null,
 )
 
@@ -480,6 +503,8 @@ data class QuickLogUiState(
     val timestampLabel: String,
     val value: String = "",
     val unit: String? = null,
+    val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
+    val numericInputStep: Double = 1.0,
     val options: List<QuickLogOptionUi> = emptyList(),
     val fields: List<QuickLogFieldUi> = emptyList(),
     val counterDelta: Int = 1,
@@ -500,8 +525,10 @@ sealed interface QuickLogAction {
     data object CounterCorrection : QuickLogAction
     data class CounterDeltaChanged(val value: Int) : QuickLogAction
     data class ValueChanged(val value: String) : QuickLogAction
+    data class ValueStepped(val direction: Int) : QuickLogAction
     data class OptionSelected(val id: String) : QuickLogAction
     data class FieldChanged(val id: String, val value: String) : QuickLogAction
+    data class FieldStepped(val id: String, val direction: Int) : QuickLogAction
     data class FieldOptionSelected(val fieldId: String, val optionId: String) : QuickLogAction
     data class EditFieldTimestamp(val fieldId: String) : QuickLogAction
     data class NoteChanged(val value: String) : QuickLogAction

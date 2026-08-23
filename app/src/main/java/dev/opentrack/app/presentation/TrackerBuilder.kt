@@ -11,6 +11,7 @@ import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.QuickAddConfig
 import dev.opentrack.app.domain.model.QuickAddMode
 import dev.opentrack.app.domain.model.QuickPreset
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TimestampPrecision
 import dev.opentrack.app.domain.model.TimestampCalendarConfig
 import dev.opentrack.app.domain.model.TrackerDefinition
@@ -25,6 +26,7 @@ import dev.opentrack.app.ui.model.BuilderFieldUi
 import dev.opentrack.app.ui.model.BuilderOptionUi
 import dev.opentrack.app.ui.model.BuilderPayloadKindUi
 import dev.opentrack.app.ui.model.QuickLogModeUi
+import dev.opentrack.app.ui.model.NumericInputModeUi
 import dev.opentrack.app.ui.model.TimestampPrecisionUi
 import dev.opentrack.app.ui.model.TrackerBuilderAction
 import dev.opentrack.app.ui.model.TrackerBuilderUiState
@@ -81,6 +83,8 @@ internal object TrackerBuilderLogic {
                 calendarRange = existing.timestampCalendar.range.toUi(),
                 calendarShowEmptyDays = existing.timestampCalendar.showEmptyDays,
                 unit = primary?.unit.orEmpty(),
+                numericInputMode = primary?.numericInputMode?.toUi() ?: NumericInputModeUi.KEYBOARD,
+                numericInputStep = primary?.numericInputStep?.editableStep() ?: "1",
                 options = primary?.options.orEmpty().filter { it.archivedAt == null }
                     .map { it.toUi(payloadKindLocked = editing) },
                 fields = if (existing.kind == TrackerKind.GROUP) activeFields.map { field ->
@@ -90,6 +94,8 @@ internal object TrackerBuilderLogic {
                         kind = field.kind.toUi(),
                         required = field.required,
                         unit = field.unit.orEmpty(),
+                        numericInputMode = field.numericInputMode.toUi(),
+                        numericInputStep = field.numericInputStep.editableStep(),
                         options = field.options.filter { it.archivedAt == null }
                             .map { it.toUi(payloadKindLocked = editing) },
                         structureLocked = editing,
@@ -153,6 +159,8 @@ internal object TrackerBuilderLogic {
             is TrackerBuilderAction.CounterDeltaChanged -> state.copy(
                 counterDelta = action.value.coerceIn(-9999, 9999).let { if (it == 0) 1 else it },
             )
+            is TrackerBuilderAction.NumericInputModeChanged -> state.copy(numericInputMode = action.value)
+            is TrackerBuilderAction.NumericInputStepChanged -> state.copy(numericInputStep = action.value)
             is TrackerBuilderAction.AddToDashboardChanged -> state.copy(addToDashboard = action.value)
 
             TrackerBuilderAction.AddOption -> state.copy(
@@ -168,13 +176,22 @@ internal object TrackerBuilderLogic {
                 it.copy(label = action.value)
             })
             is TrackerBuilderAction.OptionPayloadKindChanged -> state.copy(options = state.options.update(action.id) {
-                if (it.payloadKindLocked) it else it.copy(payloadKind = action.value)
+                if (it.payloadKindLocked) it else it.copy(
+                    payloadKind = action.value,
+                    numericInputMode = if (action.value.supportsNumericInput) it.numericInputMode else NumericInputModeUi.KEYBOARD,
+                )
             })
             is TrackerBuilderAction.OptionPayloadLabelChanged -> state.copy(options = state.options.update(action.id) {
                 it.copy(payloadLabel = action.value)
             })
             is TrackerBuilderAction.OptionPayloadUnitChanged -> state.copy(options = state.options.update(action.id) {
                 if (it.payloadKindLocked) it else it.copy(payloadUnit = action.value)
+            })
+            is TrackerBuilderAction.OptionNumericInputModeChanged -> state.copy(options = state.options.update(action.id) {
+                it.copy(numericInputMode = action.value)
+            })
+            is TrackerBuilderAction.OptionNumericInputStepChanged -> state.copy(options = state.options.update(action.id) {
+                it.copy(numericInputStep = action.value)
             })
             TrackerBuilderAction.CloseOptionEditor -> state.copy(editingOptionId = null)
 
@@ -198,6 +215,7 @@ internal object TrackerBuilderLogic {
             is TrackerBuilderAction.FieldKindChanged -> state.copy(fields = state.fields.update(action.id) { field ->
                 if (field.structureLocked) field else field.copy(
                     kind = action.value,
+                    numericInputMode = if (action.value.supportsNumericInput) field.numericInputMode else NumericInputModeUi.KEYBOARD,
                     options = if (action.value.supportsOptions && field.options.isEmpty()) {
                         defaultOptions(action.value)
                     } else if (!action.value.supportsOptions) emptyList() else field.options,
@@ -209,6 +227,12 @@ internal object TrackerBuilderLogic {
             is TrackerBuilderAction.FieldUnitChanged -> state.copy(fields = state.fields.update(action.id) {
                 if (it.structureLocked) it else it.copy(unit = action.value)
             })
+            is TrackerBuilderAction.FieldNumericInputModeChanged -> state.copy(fields = state.fields.update(action.id) {
+                it.copy(numericInputMode = action.value)
+            })
+            is TrackerBuilderAction.FieldNumericInputStepChanged -> state.copy(fields = state.fields.update(action.id) {
+                it.copy(numericInputStep = action.value)
+            })
             is TrackerBuilderAction.FieldAddOption -> state.copy(fields = state.fields.update(action.fieldId) { field ->
                 field.copy(options = field.options + newOption(field.options.size))
             })
@@ -219,13 +243,22 @@ internal object TrackerBuilderLogic {
                 it.copy(label = action.value)
             }
             is TrackerBuilderAction.FieldOptionPayloadKindChanged -> state.updateFieldOption(action.fieldId, action.optionId) {
-                if (it.payloadKindLocked) it else it.copy(payloadKind = action.value)
+                if (it.payloadKindLocked) it else it.copy(
+                    payloadKind = action.value,
+                    numericInputMode = if (action.value.supportsNumericInput) it.numericInputMode else NumericInputModeUi.KEYBOARD,
+                )
             }
             is TrackerBuilderAction.FieldOptionPayloadLabelChanged -> state.updateFieldOption(action.fieldId, action.optionId) {
                 it.copy(payloadLabel = action.value)
             }
             is TrackerBuilderAction.FieldOptionPayloadUnitChanged -> state.updateFieldOption(action.fieldId, action.optionId) {
                 if (it.payloadKindLocked) it else it.copy(payloadUnit = action.value)
+            }
+            is TrackerBuilderAction.FieldOptionNumericInputModeChanged -> state.updateFieldOption(action.fieldId, action.optionId) {
+                it.copy(numericInputMode = action.value)
+            }
+            is TrackerBuilderAction.FieldOptionNumericInputStepChanged -> state.updateFieldOption(action.fieldId, action.optionId) {
+                it.copy(numericInputStep = action.value)
             }
             TrackerBuilderAction.CloseFieldEditor -> state.copy(editingFieldId = null)
         }
@@ -250,6 +283,8 @@ internal object TrackerBuilderLogic {
                     unit = previous?.unit ?: field.unit.trim().ifBlank { null },
                     decimalPlaces = previous?.decimalPlaces ?: 2,
                     counterQuickDelta = previous?.counterQuickDelta ?: 1,
+                    numericInputMode = field.numericInputMode.toDomain(),
+                    numericInputStep = requireNotNull(parseStep(field.numericInputStep)) { "Enter a positive step size" },
                     timestampPrecision = if (field.kind == BuilderFieldKindUi.MOMENT) {
                         previous?.timestampPrecision ?: precision
                     } else null,
@@ -277,6 +312,8 @@ internal object TrackerBuilderLogic {
                         counterQuickDelta = if (kind == TrackerKind.COUNTER) {
                             state.counterDelta.toLong()
                         } else previous?.counterQuickDelta ?: 1,
+                        numericInputMode = state.numericInputMode.toDomain(),
+                        numericInputStep = requireNotNull(parseStep(state.numericInputStep)) { "Enter a positive step size" },
                         timestampPrecision = previous?.timestampPrecision,
                         options = if (kind == TrackerKind.ENUM || kind == TrackerKind.RADIO) {
                             state.options.mapIndexed { index, option ->
@@ -372,15 +409,18 @@ internal object TrackerBuilderLogic {
     private fun canContinue(state: TrackerBuilderUiState): Boolean = when (state.step) {
         0 -> state.name.isNotBlank() && state.kind != null
         1 -> when (state.kind) {
-            TrackerKindUi.CHOICE -> state.options.isNotEmpty() && state.options.all { it.label.isNotBlank() }
+            TrackerKindUi.CHOICE -> state.options.isNotEmpty() && state.options.all {
+                it.label.isNotBlank() && it.validNumericInput()
+            }
             TrackerKindUi.RATING -> state.options.size >= 2 && state.options.all { it.label.isNotBlank() }
             TrackerKindUi.GROUP -> state.fields.isNotEmpty() && state.fields.all { field ->
-                field.label.isNotBlank() && when (field.kind) {
+                field.label.isNotBlank() && field.validNumericInput() && when (field.kind) {
                     BuilderFieldKindUi.CHOICE -> field.options.isNotEmpty()
                     BuilderFieldKindUi.RATING -> field.options.size >= 2
                     else -> true
                 }
             }
+            TrackerKindUi.NUMBER, TrackerKindUi.DURATION -> parseStep(state.numericInputStep) != null
             else -> true
         }
         else -> true
@@ -421,6 +461,12 @@ internal object TrackerBuilderLogic {
     private val BuilderFieldKindUi.supportsOptions: Boolean
         get() = this == BuilderFieldKindUi.CHOICE || this == BuilderFieldKindUi.RATING
 
+    private val BuilderFieldKindUi.supportsNumericInput: Boolean
+        get() = this in setOf(BuilderFieldKindUi.NUMBER, BuilderFieldKindUi.COUNTER, BuilderFieldKindUi.DURATION)
+
+    private val BuilderPayloadKindUi.supportsNumericInput: Boolean
+        get() = this in setOf(BuilderPayloadKindUi.NUMBER, BuilderPayloadKindUi.INTEGER, BuilderPayloadKindUi.DURATION)
+
     private fun defaultOptions(kind: BuilderFieldKindUi): List<BuilderOptionUi> = when (kind) {
         BuilderFieldKindUi.RATING -> listOf("Low", "Normal", "High").map { BuilderOptionUi(newId(), it) }
         else -> listOf("Option 1", "Option 2").map { BuilderOptionUi(newId(), it) }
@@ -428,12 +474,26 @@ internal object TrackerBuilderLogic {
 
     private fun newOption(index: Int) = BuilderOptionUi(newId(), "Option ${index + 1}")
 
+    private fun BuilderOptionUi.validNumericInput(): Boolean {
+        if (payloadKind !in setOf(BuilderPayloadKindUi.NUMBER, BuilderPayloadKindUi.INTEGER, BuilderPayloadKindUi.DURATION)) return true
+        val step = parseStep(numericInputStep) ?: return false
+        return payloadKind != BuilderPayloadKindUi.INTEGER || numericInputMode != NumericInputModeUi.STEPPER || step % 1.0 == 0.0
+    }
+
+    private fun BuilderFieldUi.validNumericInput(): Boolean {
+        if (kind !in setOf(BuilderFieldKindUi.NUMBER, BuilderFieldKindUi.COUNTER, BuilderFieldKindUi.DURATION)) return true
+        val step = parseStep(numericInputStep) ?: return false
+        return kind != BuilderFieldKindUi.COUNTER || numericInputMode != NumericInputModeUi.STEPPER || step % 1.0 == 0.0
+    }
+
     private fun ChoiceOption.toUi(payloadKindLocked: Boolean = false) = BuilderOptionUi(
         id = id,
         label = label,
         payloadKind = payloadKind.toUi(),
         payloadLabel = payloadLabel.orEmpty(),
         payloadUnit = payloadUnit.orEmpty(),
+        numericInputMode = numericInputMode.toUi(),
+        numericInputStep = numericInputStep.editableStep(),
         payloadKindLocked = payloadKindLocked,
     )
 
@@ -453,6 +513,8 @@ internal object TrackerBuilderLogic {
             ?: if (fieldKind == BuilderFieldKindUi.RATING) EnumPayloadKind.NONE else payloadKind.toDomain(),
         payloadLabel = payloadLabel.trim().ifBlank { null },
         payloadUnit = previous?.payloadUnit ?: payloadUnit.trim().ifBlank { null },
+        numericInputMode = numericInputMode.toDomain(),
+        numericInputStep = requireNotNull(parseStep(numericInputStep)) { "Enter a positive step size" },
         archivedAt = previous?.archivedAt,
     )
 
@@ -471,6 +533,20 @@ internal object TrackerBuilderLogic {
         EnumPayloadKind.DURATION -> BuilderPayloadKindUi.DURATION
         EnumPayloadKind.TEXT -> BuilderPayloadKindUi.TEXT
     }
+
+    private fun NumericInputMode.toUi() = when (this) {
+        NumericInputMode.KEYBOARD -> NumericInputModeUi.KEYBOARD
+        NumericInputMode.STEPPER -> NumericInputModeUi.STEPPER
+    }
+
+    private fun NumericInputModeUi.toDomain() = when (this) {
+        NumericInputModeUi.KEYBOARD -> NumericInputMode.KEYBOARD
+        NumericInputModeUi.STEPPER -> NumericInputMode.STEPPER
+    }
+
+    private fun parseStep(raw: String): Double? = parseDecimalInput(raw)?.takeIf { it.isFinite() && it > 0.0 }
+
+    private fun Double.editableStep(): String = java.math.BigDecimal.valueOf(this).stripTrailingZeros().toPlainString()
 
     private fun TrackerKindUi.toDomainField(): FieldKind = when (this) {
         TrackerKindUi.MOMENT -> FieldKind.TIMESTAMP

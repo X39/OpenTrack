@@ -49,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -231,8 +232,14 @@ class OpenTrackViewModel(
                         undoEntryId = result.entry.id,
                     )
                 }
-                is QuickAddResult.NeedsInput -> update {
-                    it.copy(quickLog = QuickLogLogic.initial(result.tracker, clock = clock), message = null)
+                is QuickAddResult.NeedsInput -> {
+                    val recentEntries = repository.observeEntries(trackerId).first()
+                    update {
+                        it.copy(
+                            quickLog = QuickLogLogic.initial(result.tracker, clock = clock, recentEntries = recentEntries),
+                            message = null,
+                        )
+                    }
                 }
                 is QuickAddResult.MissingTracker -> showMessage("Tracker not found")
             }

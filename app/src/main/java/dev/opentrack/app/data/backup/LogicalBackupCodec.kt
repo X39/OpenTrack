@@ -19,6 +19,7 @@ import dev.opentrack.app.domain.model.FieldKind
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.QuickAddConfig
 import dev.opentrack.app.domain.model.QuickAddMode
+import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.QuickPreset
 import dev.opentrack.app.domain.model.RecordedAt
 import dev.opentrack.app.domain.model.TimeBucket
@@ -63,7 +64,7 @@ class BackupValidationException(message: String, cause: Throwable? = null) : Exc
  * it deliberately never stores the Room database file.
  */
 object LogicalBackupCodec {
-    const val FORMAT_VERSION = 2
+    const val FORMAT_VERSION = 3
     private const val FORMAT = "opentrack-logical-backup"
     private const val MANIFEST = "manifest.json"
     private const val SNAPSHOT = "snapshot.bin"
@@ -265,12 +266,14 @@ object LogicalBackupCodec {
             string(value.id); string(value.label); enum(value.kind); output.writeBoolean(value.required); output.writeInt(value.order)
             nullableString(value.unit); output.writeInt(value.decimalPlaces); output.writeLong(value.counterQuickDelta)
             nullableEnum(value.timestampPrecision); nullableInstant(value.archivedAt); list(value.options, ::option)
+            enum(value.numericInputMode); output.writeDouble(value.numericInputStep)
         }
 
         private fun option(value: ChoiceOption) {
             string(value.id); string(value.label); nullableLong(value.colorArgb); output.writeInt(value.order)
             nullableDouble(value.radioScore); enum(value.payloadKind); nullableString(value.payloadLabel); nullableString(value.payloadUnit)
             nullableInstant(value.archivedAt)
+            enum(value.numericInputMode); output.writeDouble(value.numericInputStep)
         }
 
         private fun preset(value: QuickPreset) {
@@ -418,6 +421,8 @@ object LogicalBackupCodec {
             val timestampPrecision = nullableEnum<TimestampPrecision>()
             val archivedAt = nullableInstant()
             val options = list(::option)
+            val numericInputMode = if (version >= 3) enum<NumericInputMode>() else NumericInputMode.KEYBOARD
+            val numericInputStep = if (version >= 3) input.readDouble() else 1.0
             return TrackerField(
                 id = id,
                 label = label,
@@ -427,6 +432,8 @@ object LogicalBackupCodec {
                 unit = unit,
                 decimalPlaces = decimalPlaces,
                 counterQuickDelta = counterQuickDelta,
+                numericInputMode = numericInputMode,
+                numericInputStep = numericInputStep,
                 timestampPrecision = timestampPrecision,
                 options = options,
                 archivedAt = archivedAt,
@@ -443,6 +450,8 @@ object LogicalBackupCodec {
             val payloadLabel = nullableString()
             val payloadUnit = nullableString()
             val archivedAt = nullableInstant()
+            val numericInputMode = if (version >= 3) enum<NumericInputMode>() else NumericInputMode.KEYBOARD
+            val numericInputStep = if (version >= 3) input.readDouble() else 1.0
             return ChoiceOption(
                 id = id,
                 label = label,
@@ -452,6 +461,8 @@ object LogicalBackupCodec {
                 payloadKind = payloadKind,
                 payloadLabel = payloadLabel,
                 payloadUnit = payloadUnit,
+                numericInputMode = numericInputMode,
+                numericInputStep = numericInputStep,
                 archivedAt = archivedAt,
             )
         }

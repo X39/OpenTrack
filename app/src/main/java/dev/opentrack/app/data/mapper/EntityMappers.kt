@@ -64,6 +64,8 @@ internal fun TrackerField.toEntity(trackerId: String) = TrackerFieldEntity(
     unit = unit?.trim()?.takeIf(String::isNotEmpty),
     decimalPlaces = decimalPlaces,
     counterQuickDelta = counterQuickDelta,
+    numericInputMode = numericInputMode,
+    numericInputStep = numericInputStep,
     timestampPrecision = timestampPrecision,
     archivedAtMillis = archivedAt?.toEpochMilli(),
 )
@@ -78,6 +80,8 @@ internal fun ChoiceOption.toEntity(fieldId: String) = ChoiceOptionEntity(
     payloadKind = payloadKind,
     payloadLabel = payloadLabel?.trim()?.takeIf(String::isNotEmpty),
     payloadUnit = payloadUnit?.trim()?.takeIf(String::isNotEmpty),
+    numericInputMode = numericInputMode,
+    numericInputStep = numericInputStep,
     archivedAtMillis = archivedAt?.toEpochMilli(),
 )
 
@@ -261,14 +265,25 @@ private fun TrackerFieldEntity.toDomain(options: List<ChoiceOptionEntity>) = Tra
     unit = unit,
     decimalPlaces = decimalPlaces,
     counterQuickDelta = counterQuickDelta,
+    numericInputMode = numericInputMode,
+    numericInputStep = numericInputStep,
     timestampPrecision = timestampPrecision,
     options = options.sortedBy { it.position }.map { it.toDomain() },
     archivedAt = archivedAtMillis?.let(Instant::ofEpochMilli),
 )
 
 private fun ChoiceOptionEntity.toDomain() = ChoiceOption(
-    id, label, colorArgb, position, radioScore, payloadKind, payloadLabel, payloadUnit,
-    archivedAtMillis?.let(Instant::ofEpochMilli),
+    id = id,
+    label = label,
+    colorArgb = colorArgb,
+    order = position,
+    radioScore = radioScore,
+    payloadKind = payloadKind,
+    payloadLabel = payloadLabel,
+    payloadUnit = payloadUnit,
+    numericInputMode = numericInputMode,
+    numericInputStep = numericInputStep,
+    archivedAt = archivedAtMillis?.let(Instant::ofEpochMilli),
 )
 
 private fun QuickPresetEntity.toDomain(

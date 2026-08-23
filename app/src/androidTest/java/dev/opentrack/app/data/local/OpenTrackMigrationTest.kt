@@ -59,7 +59,59 @@ class OpenTrackMigrationTest {
         }
     }
 
+    @Test
+    fun migration2To3AddsNumericInputDefaultsWithoutLosingFieldsOrOptions() {
+        helper.createDatabase(STEPPER_DATABASE, 2).use { database ->
+            database.execSQL(
+                """
+                INSERT INTO trackers (
+                    id, name, description, kind, timestampPrecision, iconKey, colorArgb,
+                    calendarShowDayNumber, calendarShowCount, calendarShowWeekdayHeader,
+                    calendarWeekStart, calendarSpan, calendarRange, calendarShowEmptyDays,
+                    position, archivedAtMillis, createdAtMillis, updatedAtMillis
+                ) VALUES ('gym', 'Gym', NULL, 'ENUM', 'DATE_TIME', NULL, NULL,
+                    1, 1, 1, 'APP_DEFAULT', 'TWO_WEEKS', 'SIX_WEEKS', 1, 0, NULL, 1, 1)
+                """.trimIndent(),
+            )
+            database.execSQL(
+                """
+                INSERT INTO tracker_fields (
+                    id, trackerId, label, kind, required, position, unit, decimalPlaces,
+                    counterQuickDelta, timestampPrecision, archivedAtMillis
+                ) VALUES ('exercise', 'gym', 'Exercise', 'ENUM', 1, 0, NULL, 2, 1, NULL, NULL)
+                """.trimIndent(),
+            )
+            database.execSQL(
+                """
+                INSERT INTO choice_options (
+                    id, fieldId, label, colorArgb, position, radioScore, payloadKind,
+                    payloadLabel, payloadUnit, archivedAtMillis
+                ) VALUES ('bench', 'exercise', 'Bench', NULL, 0, NULL, 'DECIMAL', 'Weight', 'kg', NULL)
+                """.trimIndent(),
+            )
+        }
+
+        helper.runMigrationsAndValidate(
+            STEPPER_DATABASE,
+            3,
+            true,
+            OpenTrackDatabase.MIGRATION_2_3,
+        ).use { database ->
+            database.query("SELECT numericInputMode, numericInputStep FROM tracker_fields WHERE id = 'exercise'").use { cursor ->
+                assertThat(cursor.moveToFirst()).isTrue()
+                assertThat(cursor.getString(0)).isEqualTo("KEYBOARD")
+                assertThat(cursor.getDouble(1)).isEqualTo(1.0)
+            }
+            database.query("SELECT numericInputMode, numericInputStep FROM choice_options WHERE id = 'bench'").use { cursor ->
+                assertThat(cursor.moveToFirst()).isTrue()
+                assertThat(cursor.getString(0)).isEqualTo("KEYBOARD")
+                assertThat(cursor.getDouble(1)).isEqualTo(1.0)
+            }
+        }
+    }
+
     private companion object {
         const val TEST_DATABASE = "calendar-migration-test"
+        const val STEPPER_DATABASE = "stepper-migration-test"
     }
 }

@@ -13,6 +13,7 @@ enum class FieldKind { TIMESTAMP, VALUE, ENUM, RADIO, BOOLEAN, COUNTER, DURATION
 enum class TimestampPrecision { DAY, DATE_TIME }
 enum class EnumPayloadKind { NONE, DECIMAL, INTEGER, DURATION, TEXT }
 enum class QuickAddMode { AUTO, OPEN_EDITOR, DEFAULT_PRESET }
+enum class NumericInputMode { KEYBOARD, STEPPER }
 enum class TimestampPresetMode { LITERAL, NOW, TODAY }
 enum class DashboardWidgetKind { QUICK_ADD, LAST_RECORDED, LATEST_VALUE, SUMMARY, CHART }
 enum class ChartStyle { AUTO, LINE, BAR, AREA, SCATTER, DISTRIBUTION, DONUT, CALENDAR }
@@ -86,6 +87,8 @@ data class ChoiceOption(
     val payloadKind: EnumPayloadKind = EnumPayloadKind.NONE,
     val payloadLabel: String? = null,
     val payloadUnit: String? = null,
+    val numericInputMode: NumericInputMode = NumericInputMode.KEYBOARD,
+    val numericInputStep: Double = 1.0,
     val archivedAt: Instant? = null,
 )
 
@@ -98,6 +101,8 @@ data class TrackerField(
     val unit: String? = null,
     val decimalPlaces: Int = 2,
     val counterQuickDelta: Long = 1,
+    val numericInputMode: NumericInputMode = NumericInputMode.KEYBOARD,
+    val numericInputStep: Double = 1.0,
     val timestampPrecision: TimestampPrecision? = null,
     val options: List<ChoiceOption> = emptyList(),
     val archivedAt: Instant? = null,

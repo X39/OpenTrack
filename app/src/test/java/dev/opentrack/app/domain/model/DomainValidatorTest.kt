@@ -9,6 +9,18 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class DomainValidatorTest {
+    @Test
+    fun `step controls require a positive finite compatible step`() {
+        val base = StarterTemplates.instantiate(StarterTemplates.WEIGHT)
+        val invalid = base.copy(fields = base.fields.map { it.copy(
+            numericInputMode = NumericInputMode.STEPPER,
+            numericInputStep = 0.0,
+        ) })
+
+        org.junit.Assert.assertThrows(DomainValidationException::class.java) {
+            DomainValidator.validate(invalid)
+        }
+    }
     private val clock = Clock.fixed(Instant.parse("2026-08-19T10:15:30Z"), ZoneOffset.UTC)
 
     @Test fun `all starter templates are valid`() {
