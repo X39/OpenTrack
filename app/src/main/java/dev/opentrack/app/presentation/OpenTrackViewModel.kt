@@ -38,6 +38,7 @@ import dev.opentrack.app.ui.model.QuickLogAction
 import dev.opentrack.app.ui.model.TimestampPrecisionUi
 import dev.opentrack.app.ui.model.TrackerBuilderAction
 import dev.opentrack.app.ui.model.TrackerGlyphUi
+import dev.opentrack.app.ui.model.WidgetSizeUi
 import dev.opentrack.app.ui.theme.SignalPalette
 import dev.opentrack.app.usecase.QuickAddResult
 import dev.opentrack.app.usecase.TrackingActions
@@ -352,16 +353,17 @@ class OpenTrackViewModel(
         dashboard.copy(widgets = dashboard.widgets.map { if (it.id == widgetId) it.copy(visible = visible) else it })
     }
 
-    fun editDashboardWidget(widgetId: String) = mutateDashboard { dashboard ->
+    fun setWidgetSize(widgetId: String, size: WidgetSizeUi) = mutateDashboard { dashboard ->
         dashboard.copy(widgets = dashboard.widgets.map { widget ->
             if (widget.id != widgetId) widget else widget.copy(
-                span = if (widget.span == WidgetSpan.WIDE) WidgetSpan.COMPACT else WidgetSpan.WIDE,
+                span = if (size == WidgetSizeUi.WIDE) WidgetSpan.WIDE else WidgetSpan.COMPACT,
             )
         })
     }
 
     fun setWidgetChartStyle(widgetId: String, style: ChartStyleUi) = mutateDashboard { dashboard ->
         val chartStyle = when (style) {
+            ChartStyleUi.NONE -> ChartStyle.NONE
             ChartStyleUi.AUTO -> ChartStyle.AUTO
             ChartStyleUi.LINE -> ChartStyle.LINE
             ChartStyleUi.BAR -> ChartStyle.BAR

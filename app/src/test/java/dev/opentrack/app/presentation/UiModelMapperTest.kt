@@ -456,4 +456,69 @@ class UiModelMapperTest {
         assertThat(editor.items.single().availableChartStyles).contains(ChartStyleUi.DONUT)
         assertThat(editor.items.single().availableChartStyles).doesNotContain(ChartStyleUi.SCATTER)
     }
+
+    @Test
+    fun `dashboard can hide a graph while keeping its summary`() {
+        val field = TrackerField(id = "weight", label = "Weight", kind = FieldKind.VALUE)
+        val tracker = TrackerDefinition(
+            id = "tracker",
+            name = "Body weight",
+            kind = TrackerKind.VALUE,
+            fields = listOf(field),
+        )
+        val entry = TrackerEntry(
+            trackerId = tracker.id,
+            recordedAt = RecordedAt.Day(LocalDate.now(clock)),
+            values = mapOf(field.id to FieldValue.Decimal(72.5)),
+        )
+        val widget = DashboardWidget(
+            id = "widget",
+            kind = DashboardWidgetKind.SUMMARY,
+            chartStyle = ChartStyle.NONE,
+            series = listOf(
+                DashboardSeries(
+                    trackerId = tracker.id,
+                    fieldId = field.id,
+                    metric = AnalyticsMetric.LATEST_VALUE,
+                    aggregation = Aggregation.LAST,
+                ),
+            ),
+        )
+
+        val dashboard = UiModelMapper.dashboard(
+            listOf(tracker), listOf(entry), listOf(Dashboard(widgets = listOf(widget))), clock,
+        )
+        val editor = UiModelMapper.dashboardEditor(
+            listOf(tracker), listOf(entry), listOf(Dashboard(widgets = listOf(widget))), clock,
+        )
+
+        assertThat(dashboard.widgets.single().metric).isNotEqualTo("Not tracked")
+        assertThat(dashboard.widgets.single().chart).isEqualTo(WidgetChartUi.None)
+        assertThat(editor.items.single().chartStyle).isEqualTo(ChartStyleUi.NONE)
+    }
+
+    @Test
+    fun `hidden dashboard widget remains available in the editor`() {
+        val tracker = TrackerDefinition(id = "tracker", name = "Coffee", kind = TrackerKind.TIMESTAMP)
+        val widget = DashboardWidget(
+            id = "hidden-widget",
+            kind = DashboardWidgetKind.LAST_RECORDED,
+            visible = false,
+            series = listOf(
+                DashboardSeries(
+                    trackerId = tracker.id,
+                    metric = AnalyticsMetric.LAST_RECORDED,
+                    aggregation = Aggregation.LAST,
+                ),
+            ),
+        )
+        val configured = listOf(Dashboard(widgets = listOf(widget)))
+
+        val dashboard = UiModelMapper.dashboard(listOf(tracker), emptyList(), configured, clock)
+        val editor = UiModelMapper.dashboardEditor(listOf(tracker), emptyList(), configured, clock)
+
+        assertThat(dashboard.widgets).isEmpty()
+        assertThat(editor.items.single().widget.id).isEqualTo("hidden-widget")
+        assertThat(editor.items.single().visible).isFalse()
+    }
 }

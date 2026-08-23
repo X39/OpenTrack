@@ -196,7 +196,7 @@ fun OpenTrackApp(
                         onBack = viewModel::navigateBack,
                         onAddWidget = viewModel::addDashboardWidget,
                         onToggleVisible = viewModel::setWidgetVisible,
-                        onEditWidget = viewModel::editDashboardWidget,
+                        onSizeChanged = viewModel::setWidgetSize,
                         onChartStyleChanged = viewModel::setWidgetChartStyle,
                         onRemoveWidget = viewModel::removeDashboardWidget,
                         onMoveWidget = viewModel::moveDashboardWidget,

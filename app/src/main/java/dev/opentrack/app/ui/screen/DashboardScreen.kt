@@ -10,13 +10,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -41,12 +42,15 @@ fun DashboardScreen(
         topBar = {
             SignalTopBar(title = state.greeting, actions = {
                 IconButton(onClick = onCreateTracker) { Icon(Icons.Rounded.Add, "Create tracker") }
-                IconButton(onClick = onCustomize) { Icon(Icons.Rounded.Tune, "Customize dashboard") }
+                TextButton(onClick = onCustomize) {
+                    Icon(Icons.Rounded.Edit, null)
+                    Text("Edit dashboard")
+                }
             })
         },
     ) { innerPadding ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(170.dp),
+            columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

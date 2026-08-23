@@ -17,18 +17,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +40,7 @@ import dev.opentrack.app.ui.component.TrackerGlyph
 import dev.opentrack.app.ui.model.DashboardEditorItemUi
 import dev.opentrack.app.ui.model.DashboardEditorUiState
 import dev.opentrack.app.ui.model.ChartStyleUi
+import dev.opentrack.app.ui.model.WidgetSizeUi
 
 @Composable
 fun DashboardEditorScreen(
@@ -47,7 +48,7 @@ fun DashboardEditorScreen(
     onBack: () -> Unit,
     onAddWidget: () -> Unit,
     onToggleVisible: (String, Boolean) -> Unit,
-    onEditWidget: (String) -> Unit,
+    onSizeChanged: (String, WidgetSizeUi) -> Unit,
     onChartStyleChanged: (String, ChartStyleUi) -> Unit,
     onRemoveWidget: (String) -> Unit,
     onMoveWidget: (String, Int) -> Unit,
@@ -87,7 +88,7 @@ fun DashboardEditorScreen(
             ) {
                 item {
                     Text(
-                        "Choose what appears and arrange it. Add a tracker again for an alternate metric and graph.",
+                        "Choose what appears, place smaller widgets two per row, move them into order, and show or hide each graph.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 6.dp),
@@ -99,7 +100,7 @@ fun DashboardEditorScreen(
                         canMoveUp = index > 0,
                         canMoveDown = index < state.items.lastIndex,
                         onToggle = { onToggleVisible(item.widget.id, it) },
-                        onEdit = { onEditWidget(item.widget.id) },
+                        onSizeChanged = { onSizeChanged(item.widget.id, it) },
                         onChartStyleChanged = { onChartStyleChanged(item.widget.id, it) },
                         onRemove = { onRemoveWidget(item.widget.id) },
                         onMoveUp = { onMoveWidget(item.widget.id, -1) },
@@ -117,7 +118,7 @@ private fun EditorWidgetRow(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onToggle: (Boolean) -> Unit,
-    onEdit: () -> Unit,
+    onSizeChanged: (WidgetSizeUi) -> Unit,
     onChartStyleChanged: (ChartStyleUi) -> Unit,
     onRemove: () -> Unit,
     onMoveUp: () -> Unit,
@@ -131,15 +132,42 @@ private fun EditorWidgetRow(
                 Column(Modifier.weight(1f)) {
                     Text(item.widget.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        "${item.widget.size.label} · ${item.chartStyle.label} · ${item.widget.metric}",
+                        item.widget.metric,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = item.visible, onCheckedChange = onToggle)
             }
-            Text("Graph style", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(
+            SettingSwitch(
+                label = "Show on dashboard",
+                supporting = "Hide this widget without removing it.",
+                checked = item.visible,
+                onCheckedChange = onToggle,
+            )
+            Text("Size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = item.widget.size == WidgetSizeUi.COMPACT,
+                    onClick = { onSizeChanged(WidgetSizeUi.COMPACT) },
+                    label = { Text("Half width · 2 per row") },
+                )
+                FilterChip(
+                    selected = item.widget.size == WidgetSizeUi.WIDE,
+                    onClick = { onSizeChanged(WidgetSizeUi.WIDE) },
+                    label = { Text("Full width") },
+                )
+            }
+            val graphVisible = item.chartStyle != ChartStyleUi.NONE
+            SettingSwitch(
+                label = "Show graph",
+                supporting = if (graphVisible) "Choose how this widget visualizes its entries." else "Only the summary value will be shown.",
+                checked = graphVisible,
+                onCheckedChange = { enabled ->
+                    onChartStyleChanged(if (enabled) ChartStyleUi.AUTO else ChartStyleUi.NONE)
+                },
+            )
+            if (graphVisible) Text("Graph style", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (graphVisible) Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -151,12 +179,46 @@ private fun EditorWidgetRow(
                     )
                 }
             }
+            Text("Position", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = onMoveUp, enabled = canMoveUp) {
+                    Icon(Icons.Rounded.ArrowUpward, null)
+                    Text("Move up")
+                }
+                OutlinedButton(onClick = onMoveDown, enabled = canMoveDown) {
+                    Icon(Icons.Rounded.ArrowDownward, null)
+                    Text("Move down")
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                IconButton(onClick = onMoveUp, enabled = canMoveUp) { Icon(Icons.Rounded.ArrowUpward, "Move up") }
-                IconButton(onClick = onMoveDown, enabled = canMoveDown) { Icon(Icons.Rounded.ArrowDownward, "Move down") }
-                IconButton(onClick = onEdit) { Icon(Icons.Rounded.AspectRatio, "Toggle widget size") }
-                IconButton(onClick = onRemove) { Icon(Icons.Rounded.DeleteOutline, "Remove widget") }
+                TextButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.DeleteOutline, null)
+                    Text("Remove widget")
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingSwitch(
+    label: String,
+    supporting: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(
+                supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

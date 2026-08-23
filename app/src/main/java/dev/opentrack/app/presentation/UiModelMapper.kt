@@ -370,6 +370,7 @@ internal object UiModelMapper {
         calendarConfig: TimestampCalendarConfig,
         weekStartsMonday: Boolean,
     ): WidgetChartUi {
+        if (style == ChartStyle.NONE) return WidgetChartUi.None
         if (entries.isEmpty()) return WidgetChartUi.None
         val resolvedStyle = if (style != ChartStyle.AUTO) style else when (metric) {
             AnalyticsMetric.OCCURRENCE_COUNT, AnalyticsMetric.LAST_RECORDED -> ChartStyle.CALENDAR
@@ -886,6 +887,7 @@ internal object UiModelMapper {
     }
 
     private fun ChartStyle.toUi() = when (this) {
+        ChartStyle.NONE -> ChartStyleUi.NONE
         ChartStyle.AUTO -> ChartStyleUi.AUTO
         ChartStyle.LINE -> ChartStyleUi.LINE
         ChartStyle.BAR -> ChartStyleUi.BAR

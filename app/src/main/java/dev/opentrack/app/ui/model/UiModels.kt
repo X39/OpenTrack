@@ -47,7 +47,7 @@ enum class WidgetSizeUi(val label: String) {
 
 @Immutable
 enum class ChartStyleUi(val label: String) {
-    AUTO("Auto"), LINE("Line"), BAR("Bars"), AREA("Area"), SCATTER("Scatter"),
+    NONE("No graph"), AUTO("Auto"), LINE("Line"), BAR("Bars"), AREA("Area"), SCATTER("Scatter"),
     DISTRIBUTION("Distribution"), DONUT("Donut"), CALENDAR("Calendar"),
 }
 
