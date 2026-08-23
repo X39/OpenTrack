@@ -42,6 +42,7 @@ import dev.opentrack.app.presentation.AppDestination
 import dev.opentrack.app.presentation.MainTab
 import dev.opentrack.app.presentation.OpenTrackViewModel
 import dev.opentrack.app.ui.model.QuickLogAction
+import dev.opentrack.app.ui.screen.AboutScreen
 import dev.opentrack.app.ui.screen.BackupScreen
 import dev.opentrack.app.ui.screen.DashboardEditorScreen
 import dev.opentrack.app.ui.screen.DashboardScreen
@@ -80,7 +81,6 @@ fun OpenTrackApp(
         }
 
         val snackbarHostState = remember { SnackbarHostState() }
-        var showAbout by remember { mutableStateOf(false) }
         var pendingDeleteEntryId by remember { mutableStateOf<String?>(null) }
         val context = LocalContext.current
 
@@ -165,7 +165,7 @@ fun OpenTrackApp(
                             onOpenBackup = viewModel::openBackup,
                             onExportAll = onExportBackup,
                             onImport = onImportBackup,
-                            onAbout = { showAbout = true },
+                            onAbout = viewModel::openAbout,
                             modifier = screenModifier,
                         )
                     }
@@ -207,6 +207,11 @@ fun OpenTrackApp(
                         onOpenSystemBackup = onOpenSystemBackup,
                         onExport = onExportBackup,
                         onImport = onImportBackup,
+                        modifier = screenModifier,
+                    )
+                    AppDestination.About -> AboutScreen(
+                        versionName = BuildConfig.VERSION_NAME,
+                        onBack = viewModel::navigateBack,
                         modifier = screenModifier,
                     )
                 }
@@ -261,18 +266,6 @@ fun OpenTrackApp(
             )
         }
 
-        if (showAbout) {
-            AlertDialog(
-                onDismissRequest = { showAbout = false },
-                title = { Text("OpenTrack") },
-                text = {
-                    Text(
-                        "Version ${BuildConfig.VERSION_NAME}. Your tracking data stays on this device unless you export or back it up.",
-                    )
-                },
-                confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Done") } },
-            )
-        }
     }
 }
 

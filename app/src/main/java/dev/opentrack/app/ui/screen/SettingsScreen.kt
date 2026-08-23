@@ -68,7 +68,7 @@ fun SettingsScreen(
                 BackupSummaryCard(state.backup, onOpenBackup, onExportAll, onImport)
             }
             item { SectionHeader("About", Modifier.padding(top = 22.dp, bottom = 4.dp)) }
-            item { SettingsRow(Icons.Rounded.Info, "About OpenTrack", "Privacy and version", onAbout) }
+            item { SettingsRow(Icons.Rounded.Info, "About OpenTrack", "Version and licenses", onAbout) }
         }
     }
 }

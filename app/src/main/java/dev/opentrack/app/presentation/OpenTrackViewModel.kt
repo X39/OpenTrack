@@ -178,11 +178,13 @@ class OpenTrackViewModel(
 
     fun openDashboardEditor() = update { it.copy(destination = AppDestination.DashboardEditor) }
     fun openBackup() = update { it.copy(destination = AppDestination.Backup) }
+    fun openAbout() = update { it.copy(destination = AppDestination.About) }
 
     fun navigateBack() = update { current ->
         val next = when (current.destination) {
             AppDestination.DashboardEditor -> AppDestination.Main(MainTab.DASHBOARD)
             AppDestination.Backup -> AppDestination.Main(MainTab.SETTINGS)
+            AppDestination.About -> AppDestination.Main(MainTab.SETTINGS)
             is AppDestination.TrackerBuilder -> AppDestination.Main(MainTab.TRACKERS)
             is AppDestination.TrackerDetail -> AppDestination.Main(MainTab.TRACKERS)
             is AppDestination.Main -> current.destination

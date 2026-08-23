@@ -27,6 +27,7 @@ sealed interface AppDestination {
     data class TrackerBuilder(val trackerId: String? = null) : AppDestination
     data object DashboardEditor : AppDestination
     data object Backup : AppDestination
+    data object About : AppDestination
 }
 
 @Immutable
