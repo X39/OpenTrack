@@ -33,7 +33,7 @@ import dev.opentrack.app.ui.component.SectionHeader
 import dev.opentrack.app.ui.component.SignalTopBar
 
 private const val PROJECT_URL = "https://github.com/X39/OpenTrack"
-private const val PROJECT_LICENSE_URL = "$PROJECT_URL/blob/main/LICENSE"
+private const val PROJECT_LICENSE_URL = "$PROJECT_URL/blob/HEAD/LICENSE"
 private const val APACHE_LICENSE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
 
 private data class LibraryGroup(

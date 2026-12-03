@@ -57,7 +57,14 @@ function Write-EnvironmentFile {
         "OPENTRACK_KEY_ALIAS=$($Values.OPENTRACK_KEY_ALIAS)",
         "OPENTRACK_KEY_PASSWORD=$($Values.OPENTRACK_KEY_PASSWORD)"
     )
-    [System.IO.File]::WriteAllLines($Path, $lines, $script:utf8WithoutBom)
+    $bytes = $script:utf8WithoutBom.GetBytes(($lines -join [Environment]::NewLine) + [Environment]::NewLine)
+    $file = [System.IO.File]::Open($Path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+        $file.Write($bytes, 0, $bytes.Length)
+    }
+    finally {
+        $file.Dispose()
+    }
 }
 
 function Read-EnvironmentFile {
@@ -163,7 +170,7 @@ try {
             throw "External release keystore not found: $keystoreHostPath"
         }
 
-        $signingEnvironmentPath = Join-Path ([System.IO.Path]::GetTempPath()) "opentrack-signing-$PID.env"
+        $signingEnvironmentPath = Join-Path ([System.IO.Path]::GetTempPath()) "opentrack-signing-$([guid]::NewGuid()).env"
         $temporaryFiles.Add($signingEnvironmentPath)
         Write-EnvironmentFile -Path $signingEnvironmentPath -Values @{
             OPENTRACK_KEYSTORE_FILE = "/signing/opentrack-release-keystore"
@@ -189,12 +196,9 @@ try {
         $keystoreHostPath = Join-Path $signingHostDirectory "opentrack-release.p12"
         $signingEnvironmentPath = Join-Path $signingHostDirectory "opentrack-release.env"
 
-        if ((Test-Path -LiteralPath $keystoreHostPath -PathType Leaf) -and
-            -not (Test-Path -LiteralPath $signingEnvironmentPath -PathType Leaf)) {
-            throw "The managed keystore exists but its credentials file is missing: $signingEnvironmentPath"
-        }
-
-        if (-not (Test-Path -LiteralPath $signingEnvironmentPath -PathType Leaf)) {
+        $needsKeyGeneration = & (Join-Path $projectRoot "scripts/Test-ManagedKeyGeneration.ps1") `
+            -KeystorePath $keystoreHostPath -CredentialsPath $signingEnvironmentPath
+        if ($needsKeyGeneration) {
             $secret = New-RandomSecret
             Write-EnvironmentFile -Path $signingEnvironmentPath -Values @{
                 OPENTRACK_KEYSTORE_FILE = "/signing/opentrack-release.p12"
@@ -209,7 +213,6 @@ try {
             throw "Managed signing file has an unexpected container keystore path."
         }
 
-        $needsKeyGeneration = -not (Test-Path -LiteralPath $keystoreHostPath -PathType Leaf)
         $signingVolume = "${signingHostDirectory}:/signing"
         if ($needsKeyGeneration) {
             Write-Host "Creating a reusable local release signing key in '$signingHostDirectory'..."

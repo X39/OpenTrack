@@ -39,11 +39,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,6 +64,7 @@ import dev.opentrack.app.ui.model.TrackerBuilderAction
 import dev.opentrack.app.ui.model.TrackerBuilderUiState
 import dev.opentrack.app.ui.model.TrackerGlyphUi
 import dev.opentrack.app.ui.model.TrackerKindUi
+import dev.opentrack.app.ui.model.signedCounterLabel
 import dev.opentrack.app.ui.theme.SignalPalette
 
 @Composable
@@ -109,7 +105,7 @@ fun TrackerBuilderScreen(
                 }
                 Button(
                     onClick = { onAction(if (state.step == stepTitles.lastIndex) TrackerBuilderAction.Save else TrackerBuilderAction.Next) },
-                    enabled = state.canContinue,
+                    enabled = state.canContinue && !state.saving,
                     modifier = Modifier.weight(1f),
                 ) { Text(if (state.step == stepTitles.lastIndex) "Save tracker" else "Continue") }
             }
@@ -347,10 +343,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dataItems(
             }
         }
         TrackerKindUi.COUNTER -> item {
-            var deltaInput by remember(state.editingTrackerId, state.kind) { mutableStateOf(state.counterDelta.toString()) }
-            LaunchedEffect(state.counterDelta) {
-                if (deltaInput.toIntOrNull() != state.counterDelta) deltaInput = state.counterDelta.toString()
-            }
             Text("Default signed change", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
                 "The card + button applies this amount instantly. You can edit a recorded entry later if it needs correction.",
@@ -359,13 +351,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dataItems(
                 modifier = Modifier.padding(vertical = 6.dp),
             )
             OutlinedTextField(
-                value = deltaInput,
-                onValueChange = { raw ->
-                    deltaInput = raw
-                    raw.toIntOrNull()?.let { onAction(TrackerBuilderAction.CounterDeltaChanged(it)) }
-                },
+                value = state.counterDelta,
+                onValueChange = { onAction(TrackerBuilderAction.CounterDeltaChanged(it)) },
+                isError = state.validCounterDelta == null,
                 label = { Text("Signed delta") },
-                leadingIcon = { Text(if (state.counterDelta >= 0) "+" else "−") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 singleLine = true,
             )
@@ -454,12 +443,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.quickLogItems(
     state: TrackerBuilderUiState,
     onAction: (TrackerBuilderAction) -> Unit,
 ) {
-    val availableModes = if (state.kind in setOf(
-            TrackerKindUi.MOMENT,
-            TrackerKindUi.COUNTER,
-            TrackerKindUi.GROUP,
-        )
-    ) listOf(QuickLogModeUi.SMART) else QuickLogModeUi.entries
+    val availableModes = if (state.kind?.supportsQuickPreset == true) QuickLogModeUi.entries else listOf(QuickLogModeUi.SMART)
     item {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             availableModes.forEach { mode ->
@@ -479,12 +463,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.quickLogItems(
             }
         }
     }
-    if (state.quickLogMode == QuickLogModeUi.PRESET && state.kind !in setOf(
-            TrackerKindUi.MOMENT,
-            TrackerKindUi.COUNTER,
-            TrackerKindUi.GROUP,
-        )
-    ) {
+    if (state.quickLogMode == QuickLogModeUi.PRESET && state.kind?.supportsQuickPreset == true) {
         item {
             OutlinedTextField(
                 value = state.quickPreset,
@@ -492,6 +471,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.quickLogItems(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(oneTapValueLabel(state.kind)) },
                 placeholder = { Text(oneTapValuePlaceholder(state.kind, state.unit)) },
+                isError = state.quickPresetError != null,
+                supportingText = state.quickPresetError?.let { message -> { Text(message) } },
                 singleLine = true,
             )
         }
@@ -500,7 +481,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.quickLogItems(
         item {
             InformationalCard(
                 "Counter quick action",
-                "Tap + to apply ${state.counterDelta.signedLabel()} instantly. Edit the entry from History if it needs correction.",
+                "Tap + to apply ${state.counterDelta.signedCounterLabel()} instantly. Edit the entry from History if it needs correction.",
             )
         }
     }
@@ -1029,5 +1010,3 @@ private fun TrackerGlyphUi.label() = when (this) {
     TrackerGlyphUi.CHECK -> "Check"
     TrackerGlyphUi.COUNTER -> "Counter"
 }
-
-private fun Int.signedLabel() = if (this >= 0) "+$this" else toString()

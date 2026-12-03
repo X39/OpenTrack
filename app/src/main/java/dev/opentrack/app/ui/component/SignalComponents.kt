@@ -40,6 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.opentrack.app.ui.model.EntryUi
 import dev.opentrack.app.ui.model.TrackerGlyphUi
+import dev.opentrack.app.ui.theme.SignalPalette
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,14 +108,18 @@ fun QuickAddButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val background = accent.compositeOver(MaterialTheme.colorScheme.surface)
+    val luminance = background.luminance() + 0.05f
+    val whiteContrast = 1.05f / luminance
+    val inkContrast = luminance / (SignalPalette.Ink.luminance() + 0.05f)
     FilledIconButton(
         onClick = onClick,
         modifier = modifier
             .size(48.dp)
             .semantics { contentDescription = label },
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = accent,
-            contentColor = Color.White,
+            containerColor = background,
+            contentColor = if (inkContrast > whiteContrast) SignalPalette.Ink else Color.White,
         ),
     ) {
         Icon(Icons.Rounded.Add, contentDescription = null)

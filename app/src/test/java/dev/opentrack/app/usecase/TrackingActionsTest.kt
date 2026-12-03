@@ -2,13 +2,16 @@ package dev.opentrack.app.usecase
 
 import com.google.common.truth.Truth.assertThat
 import dev.opentrack.app.domain.model.BackupSnapshot
+import dev.opentrack.app.domain.model.ChoiceOption
 import dev.opentrack.app.domain.model.Dashboard
+import dev.opentrack.app.domain.model.DomainValidator
 import dev.opentrack.app.domain.model.FieldKind
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.QuickAddConfig
 import dev.opentrack.app.domain.model.QuickAddMode
 import dev.opentrack.app.domain.model.QuickPreset
 import dev.opentrack.app.domain.model.TimestampPrecision
+import dev.opentrack.app.domain.model.TimestampPresetMode
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerEntry
 import dev.opentrack.app.domain.model.TrackerField
@@ -109,6 +112,49 @@ class TrackingActionsTest {
 
         assertThat(result).isInstanceOf(QuickAddResult.Recorded::class.java)
         assertThat(repository.entries.value.single().values[field.id]).isEqualTo(FieldValue.Decimal(80.0))
+    }
+
+    @Test
+    fun archivedFieldsInExplicitPresetsOpenTheEditorAndRemainInBackup() = runTest {
+        val amount = TrackerField(label = "Amount", kind = FieldKind.VALUE, archivedAt = clock.instant())
+        val time = TrackerField(label = "When", kind = FieldKind.TIMESTAMP,
+            timestampPrecision = TimestampPrecision.DAY, archivedAt = clock.instant())
+        val active = TrackerField(label = "Count", kind = FieldKind.COUNTER, required = false)
+        val savedAmount = QuickPreset(label = "Old amount", values = mapOf(amount.id to FieldValue.Decimal(12.0)))
+        val savedTime = QuickPreset(label = "Today", timestampModes = mapOf(time.id to TimestampPresetMode.TODAY))
+        val tracker = TrackerDefinition(name = "Session", kind = TrackerKind.GROUP,
+            fields = listOf(active, amount, time), presets = listOf(savedAmount, savedTime))
+        val repository = FakeRepository(listOf(tracker))
+        val snapshot = repository.snapshot()
+        DomainValidator.validate(snapshot)
+
+        for (preset in tracker.presets) {
+            assertThat(TrackingActions(repository, clock).quickAdd(tracker.id, preset.id))
+                .isEqualTo(QuickAddResult.NeedsInput(tracker))
+        }
+        assertThat(repository.snapshot().trackers).isEqualTo(snapshot.trackers)
+        assertThat(repository.entries.value).isEmpty()
+    }
+
+    @Test
+    fun archivedDefaultChoiceOpensTheEditorAndActiveChoiceStillRecords() = runTest {
+        val old = ChoiceOption(label = "Old", archivedAt = clock.instant())
+        val current = ChoiceOption(label = "Current")
+        val field = TrackerField(label = "Type", kind = FieldKind.ENUM, options = listOf(old, current))
+        val oldPreset = QuickPreset(label = "Previous choice", values = mapOf(field.id to FieldValue.Choice(old.id)))
+        val activePreset = QuickPreset(label = "Current choice", values = mapOf(field.id to FieldValue.Choice(current.id)))
+        val tracker = TrackerDefinition(name = "Choice", kind = TrackerKind.ENUM, fields = listOf(field),
+            presets = listOf(oldPreset, activePreset), quickAdd = QuickAddConfig(QuickAddMode.DEFAULT_PRESET, oldPreset.id))
+        val repository = FakeRepository(listOf(tracker))
+        val snapshot = repository.snapshot()
+        DomainValidator.validate(snapshot)
+
+        val actions = TrackingActions(repository, clock)
+        assertThat(actions.quickAdd(tracker.id)).isEqualTo(QuickAddResult.NeedsInput(tracker))
+        assertThat(repository.snapshot().trackers).isEqualTo(snapshot.trackers)
+        assertThat(repository.entries.value).isEmpty()
+        assertThat(actions.quickAdd(tracker.id, activePreset.id)).isInstanceOf(QuickAddResult.Recorded::class.java)
+        assertThat(repository.entries.value.single().values).isEqualTo(activePreset.values)
     }
 }
 

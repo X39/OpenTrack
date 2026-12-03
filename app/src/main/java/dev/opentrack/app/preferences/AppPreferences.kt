@@ -1,6 +1,8 @@
 package dev.opentrack.app.preferences
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,7 +27,9 @@ data class UserPreferences(
     val defaultTimestampPrecision: TimestampPrecision = TimestampPrecision.DATE_TIME,
 )
 
-class AppPreferences(private val context: Context) {
+class AppPreferences internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.openTrackPreferences)
+
     private object Keys {
         val onboardingComplete = booleanPreferencesKey("onboarding_complete")
         val themeMode = stringPreferencesKey("theme_mode")
@@ -34,7 +38,7 @@ class AppPreferences(private val context: Context) {
         val defaultTimestampPrecision = stringPreferencesKey("default_timestamp_precision")
     }
 
-    val values: Flow<UserPreferences> = context.openTrackPreferences.data.map { values ->
+    val values: Flow<UserPreferences> = store.data.map { values ->
         UserPreferences(
             onboardingComplete = values[Keys.onboardingComplete] ?: false,
             themeMode = values[Keys.themeMode]
@@ -49,22 +53,22 @@ class AppPreferences(private val context: Context) {
     }
 
     suspend fun completeOnboarding() {
-        context.openTrackPreferences.edit { it[Keys.onboardingComplete] = true }
+        store.edit { it[Keys.onboardingComplete] = true }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.openTrackPreferences.edit { it[Keys.themeMode] = mode.name }
+        store.edit { it[Keys.themeMode] = mode.name }
     }
 
     suspend fun setWeekStartsMonday(enabled: Boolean) {
-        context.openTrackPreferences.edit { it[Keys.weekStartsMonday] = enabled }
+        store.edit { it[Keys.weekStartsMonday] = enabled }
     }
 
     suspend fun setReduceMotion(enabled: Boolean) {
-        context.openTrackPreferences.edit { it[Keys.reduceMotion] = enabled }
+        store.edit { it[Keys.reduceMotion] = enabled }
     }
 
     suspend fun setDefaultTimestampPrecision(precision: TimestampPrecision) {
-        context.openTrackPreferences.edit { it[Keys.defaultTimestampPrecision] = precision.name }
+        store.edit { it[Keys.defaultTimestampPrecision] = precision.name }
     }
 }

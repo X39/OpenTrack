@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.opentrack.app.ui.chart.SignalBarChart
 import dev.opentrack.app.ui.chart.SignalCalendarHeatmap
@@ -59,17 +58,14 @@ fun TrackerWidgetCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TrackerGlyph(widget.glyph, widget.accent, null, Modifier.size(38.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    widget.title,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (compact) {
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    Spacer(Modifier.width(10.dp))
+                    WidgetTitle(widget.title, Modifier.weight(1f))
+                }
                 if (onMore != null && !compact) {
                     IconButton(onClick = onMore, Modifier.size(40.dp)) {
                         Icon(Icons.Rounded.MoreHoriz, contentDescription = "Widget options")
@@ -77,20 +73,17 @@ fun TrackerWidgetCard(
                 }
                 QuickAddButton(widget.quickActionLabel, widget.accent, onQuickLog)
             }
+            if (compact) WidgetTitle(widget.title)
             Column {
                 Text(
                     widget.metric,
                     style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     widget.context,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
@@ -98,6 +91,11 @@ fun TrackerWidgetCard(
             }
         }
     }
+}
+
+@Composable
+private fun WidgetTitle(title: String, modifier: Modifier = Modifier) {
+    Text(title, modifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 
 @Composable
@@ -147,7 +145,7 @@ private fun WidgetChart(chart: WidgetChartUi, accent: Color, compact: Boolean) {
             summary = chart.summary,
             color = accent,
             modifier = Modifier.fillMaxWidth(),
-            maxCellSize = if (compact) 16.dp else 22.dp,
+            compact = compact,
             gap = 2.dp,
         )
     }

@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.ref_type == 'tag' && format('android-release-{0}', github.ref) || format('android-ci-{0}', github.run_id) }}
-  cancel-in-progress: false
+  group: ${{ github.ref_type == 'tag' && 'android-release' || format('android-ci-{0}', github.run_id) }}
+  queue: max
 
 env:
   JAVA_VERSION: "17"
@@ -57,6 +57,11 @@ jobs:
 
       - name: Test, lint, and build debug APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
+
+      - name: Test release validation
+        run: |
+          bash scripts/test-release-version-code.sh
+          pwsh -NoProfile -File scripts/Test-ManagedSigning.Tests.ps1
 
       - name: Upload JVM test and lint reports
         if: always()
@@ -186,6 +191,7 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -224,28 +230,7 @@ jobs:
             exit 1
           fi
 
-          previous_tag=""
-          if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
-            while IFS= read -r candidate; do
-              if [[ "$candidate" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                previous_tag="$candidate"
-                break
-              fi
-            done < <(git tag --merged HEAD^ --list 'v*' --sort=-version:refname)
-          fi
-
-          if [[ -n "$previous_tag" ]]; then
-            previous_version_code="$(git show "$previous_tag:app/build.gradle.kts" | sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p')"
-            if [[ ! "$previous_version_code" =~ ^[1-9][0-9]*$ ]]; then
-              echo "Could not read a valid versionCode from $previous_tag." >&2
-              exit 1
-            fi
-
-            if (( 10#$version_code <= 10#$previous_version_code )); then
-              echo "versionCode $version_code must be greater than $previous_version_code from $previous_tag." >&2
-              exit 1
-            fi
-          fi
+          bash scripts/check-release-version-code.sh "$version_code"
 
           echo "version=$version_name" >> "$GITHUB_OUTPUT"
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"

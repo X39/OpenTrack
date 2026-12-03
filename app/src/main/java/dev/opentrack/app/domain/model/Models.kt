@@ -43,6 +43,12 @@ sealed interface RecordedAt {
     val localDate: LocalDate
     val precision: TimestampPrecision
 
+    /** A day-only reading has no zone. Use midnight UTC as its fixed timeline position. */
+    fun timelineInstant(): Instant = when (this) {
+        is Day -> localDate.atStartOfDay(ZoneOffset.UTC).toInstant()
+        is DateTime -> instant
+    }
+
     data class Day(override val localDate: LocalDate) : RecordedAt {
         override val precision: TimestampPrecision = TimestampPrecision.DAY
     }

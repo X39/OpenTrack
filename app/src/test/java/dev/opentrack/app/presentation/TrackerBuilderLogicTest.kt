@@ -7,6 +7,10 @@ import dev.opentrack.app.domain.model.CalendarSpan
 import dev.opentrack.app.domain.model.CalendarWeekStart
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.QuickAddMode
+import dev.opentrack.app.domain.model.QuickAddConfig
+import dev.opentrack.app.domain.model.QuickPreset
+import dev.opentrack.app.domain.model.TimestampPresetMode
+import dev.opentrack.app.domain.model.TimestampPrecision
 import dev.opentrack.app.domain.model.NumericInputMode
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerField
@@ -30,11 +34,86 @@ class TrackerBuilderLogicTest {
     private val clock = Clock.fixed(Instant.parse("2026-08-20T00:00:00Z"), ZoneOffset.UTC)
 
     @Test
+    fun `submitting the same new group draft keeps the tracker and fields together`() {
+        val draft = TrackerBuilderLogic.fromTemplate(StarterTemplates.DAILY_CHECK_IN, clock = clock)
+        val first = TrackerBuilderLogic.build(draft)
+        val retry = TrackerBuilderLogic.build(draft)
+        assertThat(retry.id).isEqualTo(first.id)
+        assertThat(retry.fields.map { it.id }).isEqualTo(first.fields.map { it.id })
+        assertThat(TrackerBuilderLogic.build(TrackerBuilderLogic.fromTemplate(StarterTemplates.DAILY_CHECK_IN)).id)
+            .isNotEqualTo(first.id)
+    }
+
+    @Test
+    fun `editing a duration preset retains all identities notes and other saved presets`() {
+        val sleep = StarterTemplates.instantiate(StarterTemplates.SLEEP)
+        val field = sleep.fields.single()
+        val original = QuickPreset(label = "Full night", order = 2, note = "usual",
+            values = mapOf(field.id to FieldValue.DurationValue(Duration.ofHours(8))))
+        val other = QuickPreset(label = "Nap", values = mapOf(field.id to FieldValue.DurationValue(Duration.ofMillis(12_345))))
+        val tracker = sleep.copy(presets = listOf(other, original), quickAdd = QuickAddConfig(QuickAddMode.DEFAULT_PRESET, original.id))
+        val initial = TrackerBuilderLogic.initial(tracker)
+        assertThat(initial.quickPreset).isEqualTo("8")
+        val renamed = TrackerBuilderLogic.build(TrackerBuilderLogic.reduce(initial, TrackerBuilderAction.NameChanged("Rest")), tracker)
+        assertThat(renamed.presets).isEqualTo(tracker.presets)
+        assertThat(renamed.quickAdd).isEqualTo(tracker.quickAdd)
+        val edit = TrackerBuilderLogic.reduce(initial, TrackerBuilderAction.QuickPresetChanged("0:01"))
+        val rebuilt = TrackerBuilderLogic.build(edit, tracker)
+        val changed = original.copy(values = mapOf(field.id to FieldValue.DurationValue(Duration.ofMinutes(1))))
+        assertThat(rebuilt.presets).isEqualTo(listOf(other, changed))
+        assertThat(rebuilt.quickAdd).isEqualTo(tracker.quickAdd)
+    }
+
+    @Test
+    fun `editing a group preserves timestamp presets referencing removed fields`() {
+        val date = TrackerField(label = "At", kind = FieldKind.TIMESTAMP, timestampPrecision = TimestampPrecision.DAY)
+        val amount = TrackerField(label = "Weight", kind = FieldKind.VALUE)
+        val preset = QuickPreset(label = "Today", note = "note", timestampModes = mapOf(date.id to TimestampPresetMode.TODAY))
+        val tracker = TrackerDefinition(name = "Session", kind = TrackerKind.GROUP, fields = listOf(date, amount),
+            presets = listOf(preset), quickAdd = QuickAddConfig(QuickAddMode.OPEN_EDITOR))
+        val removed = TrackerBuilderLogic.reduce(TrackerBuilderLogic.initial(tracker), TrackerBuilderAction.RemoveField(date.id))
+        val rebuilt = TrackerBuilderLogic.build(removed, tracker)
+        assertThat(rebuilt.presets).isEqualTo(listOf(preset))
+        assertThat(rebuilt.fields.single { it.id == date.id }.archivedAt).isNotNull()
+    }
+
+    @Test
+    fun `builder rejects partial counter input until a valid increment is entered`() {
+        val incoming = TrackerBuilderLogic.fromTemplate(StarterTemplates.WATER).copy(step = 1)
+        for (raw in listOf("", "-", "0", "999999999999999999999")) {
+            val edited = TrackerBuilderLogic.reduce(incoming, TrackerBuilderAction.CounterDeltaChanged(raw))
+            assertThat(edited.counterDelta).isEqualTo(raw)
+            assertThat(edited.canContinue).isFalse()
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { TrackerBuilderLogic.build(edited) }
+        }
+        val corrected = TrackerBuilderLogic.reduce(incoming, TrackerBuilderAction.CounterDeltaChanged("-4"))
+        assertThat(corrected.canContinue).isTrue()
+        assertThat(TrackerBuilderLogic.build(corrected).fields.single().counterQuickDelta).isEqualTo(-4L)
+    }
+
+    @Test
+    fun `renaming an imported zero increment preserves it until the counter input is edited`() {
+        val field = TrackerField(label = "Count", kind = FieldKind.COUNTER, counterQuickDelta = 0L)
+        val tracker = TrackerDefinition(name = "Imported", kind = TrackerKind.COUNTER, fields = listOf(field))
+        val initial = TrackerBuilderLogic.initial(tracker).copy(step = 1)
+        val renamed = TrackerBuilderLogic.reduce(initial, TrackerBuilderAction.NameChanged("Renamed"))
+
+        assertThat(renamed.canContinue).isTrue()
+        assertThat(TrackerBuilderLogic.build(renamed, tracker).fields.single().counterQuickDelta).isEqualTo(0L)
+        val cleared = TrackerBuilderLogic.reduce(renamed, TrackerBuilderAction.CounterDeltaChanged(""))
+        val reentered = TrackerBuilderLogic.reduce(cleared, TrackerBuilderAction.CounterDeltaChanged("0"))
+        for (invalid in listOf(cleared, reentered)) {
+            assertThat(invalid.canContinue).isFalse()
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { TrackerBuilderLogic.build(invalid, tracker) }
+        }
+    }
+
+    @Test
     fun `counter builder preserves a negative quick delta`() {
         var state = TrackerBuilderLogic.initial()
         state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.NameChanged("Inventory"))
         state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.KindSelected(TrackerKindUi.COUNTER))
-        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.CounterDeltaChanged(-2))
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.CounterDeltaChanged("-2"))
 
         val definition = TrackerBuilderLogic.build(state)
 
@@ -71,6 +150,29 @@ class TrackerBuilderLogicTest {
         assertThat(definition.quickAdd.mode).isEqualTo(QuickAddMode.DEFAULT_PRESET)
         assertThat(definition.presets.single().values.values.single())
             .isEqualTo(FieldValue.DurationValue(Duration.ofHours(8)))
+    }
+
+    @Test
+    fun `invalid one-tap value explains the error and blocks advancing and saving`() {
+        var state = TrackerBuilderLogic.fromTemplate(StarterTemplates.WEIGHT, clock = clock)
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.Next)
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.Next)
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.QuickModeSelected(QuickLogModeUi.PRESET))
+        for (invalid in listOf("", "abc", "NaN", "Infinity")) {
+            state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.QuickPresetChanged(invalid))
+            assertThat(state.quickPresetError).contains("number")
+            assertThat(state.canContinue).isFalse()
+            assertThat(TrackerBuilderLogic.reduce(state, TrackerBuilderAction.Next).step).isEqualTo(2)
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { TrackerBuilderLogic.build(state) }
+        }
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.QuickPresetChanged("72,5"))
+        assertThat(state.quickPresetError).isNull()
+        assertThat(state.canContinue).isTrue()
+        state = TrackerBuilderLogic.reduce(state, TrackerBuilderAction.Next)
+        assertThat(state.step).isEqualTo(3)
+        val tracker = TrackerBuilderLogic.build(state)
+        assertThat(tracker.quickAdd.mode).isEqualTo(QuickAddMode.DEFAULT_PRESET)
+        assertThat(tracker.presets.single().values.values.single()).isEqualTo(FieldValue.Decimal(72.5))
     }
 
     @Test

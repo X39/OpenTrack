@@ -2,6 +2,7 @@ package dev.opentrack.app.presentation
 
 import androidx.compose.runtime.Immutable
 import dev.opentrack.app.domain.model.RecordedAt
+import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerEntry
 import dev.opentrack.app.preferences.UserPreferences
@@ -24,11 +25,22 @@ enum class MainTab { DASHBOARD, TRACKERS, HISTORY, SETTINGS }
 @Immutable
 sealed interface AppDestination {
     data class Main(val tab: MainTab) : AppDestination
-    data class TrackerDetail(val trackerId: String) : AppDestination
-    data class TrackerBuilder(val trackerId: String? = null) : AppDestination
+    data class TrackerDetail(val trackerId: String, val origin: AppDestination) : AppDestination
+    data class TrackerBuilder(val origin: AppDestination, val trackerId: String? = null) : AppDestination {
+        fun savedDetail(id: String): TrackerDetail =
+            if (origin is TrackerDetail && origin.trackerId == id) origin else TrackerDetail(id, origin)
+    }
     data object DashboardEditor : AppDestination
     data object Backup : AppDestination
     data object About : AppDestination
+}
+
+internal fun AppDestination.backDestination(): AppDestination = when (this) {
+    is AppDestination.Main -> this
+    is AppDestination.TrackerDetail -> origin
+    is AppDestination.TrackerBuilder -> origin
+    AppDestination.DashboardEditor -> AppDestination.Main(MainTab.DASHBOARD)
+    AppDestination.Backup, AppDestination.About -> AppDestination.Main(MainTab.SETTINGS)
 }
 
 @Immutable
@@ -47,11 +59,12 @@ data class AppUiState(
     val settings: SettingsUiState = SettingsUiState(),
     val onboarding: OnboardingUiState = OnboardingUiState(),
     val showArchived: Boolean = false,
-    val message: String? = null,
-    val canUndo: Boolean = false,
-    val undoEntryId: String? = null,
+    val message: AppMessage? = null,
     val importPreview: ImportPreviewUi? = null,
 )
+
+@Immutable
+class AppMessage(val text: String, val undoEntryId: String? = null)
 
 @Immutable
 data class ImportPreviewUi(
@@ -71,6 +84,7 @@ internal data class QuickLogDraft(
     val editingEntryId: String? = null,
     val recordedAt: RecordedAt? = null,
     val fieldTimestamps: Map<String, RecordedAt> = emptyMap(),
+    val archivedValues: Map<String, FieldValue> = emptyMap(),
     val optionValues: Map<String, String> = emptyMap(),
 )
 
@@ -86,8 +100,7 @@ internal data class InteractionState(
     val builder: TrackerBuilderUiState? = null,
     val quickLog: QuickLogDraft? = null,
     val onboarding: OnboardingUiState = OnboardingUiState(),
-    val message: String? = null,
-    val undoEntryId: String? = null,
+    val message: AppMessage? = null,
     val exportInProgress: Boolean = false,
     val importInProgress: Boolean = false,
     val lastExportLabel: String? = null,

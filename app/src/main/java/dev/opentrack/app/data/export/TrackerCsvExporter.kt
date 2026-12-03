@@ -64,7 +64,9 @@ object TrackerCsvExporter {
                 },
                 ExportColumn(field, "${field.label} payload unit") { value ->
                     val choice = value as? FieldValue.Choice ?: return@ExportColumn null
-                    Csv.spreadsheetSafeText(field.options.firstOrNull { it.id == choice.optionId }?.payloadUnit)
+                    val option = field.options.firstOrNull { it.id == choice.optionId }
+                    if (option?.payloadKind == EnumPayloadKind.DURATION) "seconds"
+                    else Csv.spreadsheetSafeText(option?.payloadUnit)
                 },
             )
             FieldKind.RADIO -> listOf(ExportColumn(field, field.label) { value ->

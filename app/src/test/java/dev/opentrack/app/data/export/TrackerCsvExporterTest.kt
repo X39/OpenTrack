@@ -1,15 +1,33 @@
 package dev.opentrack.app.data.export
 
 import com.google.common.truth.Truth.assertThat
+import dev.opentrack.app.domain.model.EnumPayloadKind
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.RecordedAt
 import dev.opentrack.app.domain.model.TrackerEntry
 import dev.opentrack.app.domain.template.StarterTemplates
 import java.io.StringReader
+import java.time.Duration
 import java.time.LocalDate
 import org.junit.Test
 
 class TrackerCsvExporterTest {
+    @Test fun `duration choice payload exports seconds with a matching unit`() {
+        val workout = StarterTemplates.instantiate(StarterTemplates.WORKOUT_SET)
+        val field = workout.fields.single()
+        val session = field.options.first().copy(payloadKind = EnumPayloadKind.DURATION, payloadUnit = "hours")
+        val tracker = workout.copy(fields = listOf(field.copy(options = listOf(session))))
+        val entry = TrackerEntry(
+            trackerId = tracker.id,
+            recordedAt = RecordedAt.Day(LocalDate.of(2026, 8, 19)),
+            values = mapOf(field.id to FieldValue.Choice(session.id, FieldValue.DurationValue(Duration.ofMillis(7_200_250)))),
+        )
+
+        val rows = Csv.parse(StringReader(TrackerCsvExporter.export(tracker, listOf(entry))))
+        val payload = rows.first().indexOf("${field.label} payload")
+        assertThat(rows[1].subList(payload, payload + 2)).containsExactly("7200.25", "seconds").inOrder()
+    }
+
     @Test fun `csv escapes notes and preserves enum payloads`() {
         val definition = StarterTemplates.instantiate(StarterTemplates.WORKOUT_SET)
         val field = definition.fields.single()

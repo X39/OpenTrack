@@ -87,7 +87,7 @@ class OpenTrackViewModel(
             clock,
         ).map { summary ->
             val configured = snapshot.dashboards.firstOrNull()?.widgets.orEmpty()
-            val pinned = snapshot.dashboards.isEmpty() || configured.any { widget ->
+            val pinned = configured.any { widget ->
                 widget.visible && widget.series.any { it.trackerId == summary.id }
             }
             summary.copy(pinned = pinned)
@@ -141,8 +141,6 @@ class OpenTrackViewModel(
             onboarding = local.onboarding,
             showArchived = local.showArchived,
             message = local.message,
-            canUndo = local.undoEntryId != null,
-            undoEntryId = local.undoEntryId,
             importPreview = local.importPreview,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
@@ -151,7 +149,7 @@ class OpenTrackViewModel(
 
     fun openTracker(trackerId: String) = update {
         it.copy(
-            destination = AppDestination.TrackerDetail(trackerId),
+            destination = AppDestination.TrackerDetail(trackerId, it.destination),
             detailTab = DetailTabUi.OVERVIEW,
             detailStatisticsMode = DetailStatisticsModeUi.JOINT,
         )
@@ -164,7 +162,7 @@ class OpenTrackViewModel(
         }
         update {
             it.copy(
-                destination = AppDestination.TrackerBuilder(),
+                destination = AppDestination.TrackerBuilder(it.destination),
                 builder = TrackerBuilderLogic.initial().copy(precision = precision),
                 message = null,
             )
@@ -172,12 +170,17 @@ class OpenTrackViewModel(
     }
 
     fun editTracker(trackerId: String) {
+        val origin = interaction.value.destination
         viewModelScope.launch {
             val tracker = repository.getTracker(trackerId) ?: return@launch showMessage("Tracker not found")
+            val pinned = repository.observeDashboards().first().firstOrNull()?.widgets.orEmpty().any { widget ->
+                widget.visible && widget.series.any { it.trackerId == trackerId }
+            }
             update {
+                if (it.destination != origin) return@update it
                 it.copy(
-                    destination = AppDestination.TrackerBuilder(trackerId),
-                    builder = TrackerBuilderLogic.initial(tracker),
+                    destination = AppDestination.TrackerBuilder(origin, trackerId),
+                    builder = TrackerBuilderLogic.initial(tracker).copy(addToDashboard = pinned, initiallyPinned = pinned),
                     message = null,
                 )
             }
@@ -189,15 +192,12 @@ class OpenTrackViewModel(
     fun openAbout() = update { it.copy(destination = AppDestination.About) }
 
     fun navigateBack() = update { current ->
-        val next = when (current.destination) {
-            AppDestination.DashboardEditor -> AppDestination.Main(MainTab.DASHBOARD)
-            AppDestination.Backup -> AppDestination.Main(MainTab.SETTINGS)
-            AppDestination.About -> AppDestination.Main(MainTab.SETTINGS)
-            is AppDestination.TrackerBuilder -> AppDestination.Main(MainTab.TRACKERS)
-            is AppDestination.TrackerDetail -> AppDestination.Main(MainTab.TRACKERS)
-            is AppDestination.Main -> current.destination
+        val builder = current.builder
+        if (current.destination is AppDestination.TrackerBuilder && builder != null) {
+            if (builder.saving) return@update current
+            if (builder.step > 0) return@update current.copy(builder = TrackerBuilderLogic.reduce(builder, TrackerBuilderAction.Back))
         }
-        current.copy(destination = next, builder = null, quickLog = null, message = null)
+        current.copy(destination = current.destination.backDestination(), builder = null, quickLog = null, message = null)
     }
 
     fun setHistoryQuery(query: String) = update { it.copy(historyQuery = query) }
@@ -217,10 +217,8 @@ class OpenTrackViewModel(
         current.copy(historyRange = values[(index + 1) % values.size])
     }
 
-    fun openFirstQuickLog() {
-        val trackerId = interaction.value.historyTrackerId
-            ?: state.value.trackers.firstOrNull { !it.archived }?.id
-        if (trackerId == null) createTracker() else quickLog(trackerId)
+    fun clearHistoryFilters() = update {
+        it.copy(historyTrackerId = null, historyRange = null, historyQuery = "")
     }
 
     fun quickLog(trackerId: String, presetId: String? = null) {
@@ -229,8 +227,10 @@ class OpenTrackViewModel(
                 is QuickAddResult.Recorded -> update {
                     it.copy(
                         quickLog = null,
-                        message = "Recorded ${state.value.trackers.firstOrNull { item -> item.id == trackerId }?.name ?: "entry"}",
-                        undoEntryId = result.entry.id,
+                        message = AppMessage(
+                            "Recorded ${state.value.trackers.firstOrNull { item -> item.id == trackerId }?.name ?: "entry"}",
+                            undoEntryId = result.entry.id,
+                        ),
                     )
                 }
                 is QuickAddResult.NeedsInput -> {
@@ -259,7 +259,7 @@ class OpenTrackViewModel(
         val draft = interaction.value.quickLog ?: return
         when (action) {
             QuickLogAction.Dismiss -> update { it.copy(quickLog = null) }
-            QuickLogAction.Save -> saveQuickLog(draft)
+            QuickLogAction.Save -> if (draft.ui.canSave && !draft.ui.saving) saveQuickLog(draft)
             else -> update { it.copy(quickLog = QuickLogLogic.reduce(draft, action)) }
         }
     }
@@ -284,28 +284,28 @@ class OpenTrackViewModel(
     fun deleteEntry(entryId: String) {
         viewModelScope.launch {
             runCatching { repository.deleteEntry(entryId) }
-                .onSuccess { update { it.copy(quickLog = null, message = "Entry deleted") } }
+                .onSuccess { update { it.copy(quickLog = null, message = AppMessage("Entry deleted")) } }
                 .onFailure { showMessage(it.message ?: "Could not delete entry") }
         }
     }
 
-    fun undoLastQuickLog() {
-        val entryId = interaction.value.undoEntryId ?: return
+    fun onMessageResult(message: AppMessage, undo: Boolean) {
+        if (interaction.value.message !== message) return
+        update { it.copy(message = null) }
+        val entryId = message.undoEntryId ?: return
+        if (!undo) return
         viewModelScope.launch {
             runCatching { trackingActions.undo(entryId) }
-                .onSuccess { update { it.copy(undoEntryId = null, message = "Recording undone") } }
+                .onSuccess { showMessage("Recording undone") }
                 .onFailure { showMessage(it.message ?: "Could not undo") }
         }
     }
 
-    fun clearMessage() = update { it.copy(message = null, undoEntryId = null) }
-
     fun onBuilderAction(action: TrackerBuilderAction) {
         val builder = interaction.value.builder ?: return
+        if (builder.saving) return
         when (action) {
-            TrackerBuilderAction.Back -> if (builder.step == 0) navigateBack() else update {
-                it.copy(builder = TrackerBuilderLogic.reduce(builder, action))
-            }
+            TrackerBuilderAction.Back -> navigateBack()
             TrackerBuilderAction.Save -> saveBuilder(builder)
             else -> update { it.copy(builder = TrackerBuilderLogic.reduce(builder, action)) }
         }
@@ -321,10 +321,23 @@ class OpenTrackViewModel(
     }
 
     fun setTrackerPinned(trackerId: String, pinned: Boolean) = mutateDashboard { dashboard ->
-        val existing = dashboard.widgets.filterNot { widget -> widget.series.any { it.trackerId == trackerId } }
-        val tracker = repository.getTracker(trackerId)
-        if (pinned && tracker != null) dashboard.copy(widgets = existing + defaultWidget(tracker, existing.size))
-        else dashboard.copy(widgets = existing.mapIndexed { index, widget -> widget.copy(order = index) })
+        val tracker = repository.getTracker(trackerId) ?: return@mutateDashboard dashboard
+        dashboard.withTrackerPinned(tracker, pinned)
+    }
+
+    private fun Dashboard.withTrackerPinned(tracker: TrackerDefinition, pinned: Boolean): Dashboard {
+        val matching = widgets.filter { widget -> widget.series.any { it.trackerId == tracker.id } }
+        return when {
+            matching.any { it.visible } == pinned -> this
+            !pinned -> copy(widgets = widgets.map { widget ->
+                if (widget in matching) widget.copy(visible = false) else widget
+            })
+            matching.isNotEmpty() -> {
+                val first = matching.minBy { it.order }
+                copy(widgets = widgets.map { if (it.id == first.id) it.copy(visible = true) else it })
+            }
+            else -> copy(widgets = widgets + defaultWidget(tracker, widgets.size))
+        }
     }
 
     fun addDashboardWidget() {
@@ -455,7 +468,7 @@ class OpenTrackViewModel(
     fun markExportStarted() = update { it.copy(exportInProgress = true, message = null) }
     fun markImportStarted() = update { it.copy(importInProgress = true, message = null) }
     fun reportTransferError(message: String) = update {
-        it.copy(exportInProgress = false, importInProgress = false, message = message)
+        it.copy(exportInProgress = false, importInProgress = false, message = AppMessage(message))
     }
 
     fun exportBackup(output: OutputStream) {
@@ -470,11 +483,11 @@ class OpenTrackViewModel(
                     it.copy(
                         exportInProgress = false,
                         lastExportLabel = "Just now",
-                        message = "Backup exported",
+                        message = AppMessage("Backup exported"),
                     )
                 }
             }.onFailure { error ->
-                update { it.copy(exportInProgress = false, message = error.message ?: "Export failed") }
+                update { it.copy(exportInProgress = false, message = AppMessage(error.message ?: "Export failed")) }
             }
         }
     }
@@ -493,7 +506,7 @@ class OpenTrackViewModel(
                     )
                 }
             }.onFailure { error ->
-                update { it.copy(importInProgress = false, message = error.message ?: "Import failed") }
+                update { it.copy(importInProgress = false, message = AppMessage(error.message ?: "Import failed")) }
             }
         }
     }
@@ -505,10 +518,10 @@ class OpenTrackViewModel(
             runCatching { repository.replaceAll(snapshot) }
                 .onSuccess {
                     pendingImportSnapshot = null
-                    update { it.copy(importInProgress = false, message = "Backup restored") }
+                    update { it.copy(importInProgress = false, message = AppMessage("Backup restored")) }
                 }
                 .onFailure { error ->
-                    update { it.copy(importInProgress = false, message = error.message ?: "Import failed") }
+                    update { it.copy(importInProgress = false, message = AppMessage(error.message ?: "Import failed")) }
                 }
         }
     }
@@ -554,8 +567,8 @@ class OpenTrackViewModel(
                 update {
                     it.copy(
                         quickLog = null,
-                        message = if (draft.editingEntryId == null) "Entry recorded" else "Entry updated",
-                        undoEntryId = if (draft.editingEntryId == null) entry.id else null,
+                        message = if (draft.editingEntryId == null) AppMessage("Entry recorded", entry.id)
+                                  else AppMessage("Entry updated"),
                     )
                 }
             }.onFailure { error ->
@@ -567,9 +580,14 @@ class OpenTrackViewModel(
     }
 
     private fun saveBuilder(builder: dev.opentrack.app.ui.model.TrackerBuilderUiState) {
+        val destination = interaction.value.destination as? AppDestination.TrackerBuilder ?: return
+        if (!builder.canContinue) return
+        update { it.copy(builder = builder.copy(saving = true)) }
         viewModelScope.launch {
-            val existing = builder.editingTrackerId?.let { repository.getTracker(it) }
             val tracker = runCatching {
+                val existing = builder.editingTrackerId?.let { id ->
+                    requireNotNull(repository.getTracker(id)) { "Tracker no longer exists" }
+                }
                 val tracker = TrackerBuilderLogic.build(builder, existing)
                 repository.saveTracker(tracker)
                 tracker
@@ -577,18 +595,18 @@ class OpenTrackViewModel(
                 update { it.copy(builder = builder.copy(errorMessage = error.message ?: "Could not save tracker")) }
                 return@launch
             }
-            val dashboardError = if (builder.addToDashboard) {
-                runCatching { ensureDashboardWidget(tracker) }.exceptionOrNull()
+            val dashboardError = if (builder.addToDashboard != builder.initiallyPinned) {
+                runCatching { updateDashboard { it.withTrackerPinned(tracker, builder.addToDashboard) } }.exceptionOrNull()
             } else null
             update {
                 it.copy(
-                    destination = AppDestination.TrackerDetail(tracker.id),
+                    destination = destination.savedDetail(tracker.id),
                     builder = null,
-                    message = when {
+                    message = AppMessage(when {
                         dashboardError != null -> "Tracker saved, but the dashboard could not be updated"
-                        existing == null -> "Tracker created"
+                        builder.editingTrackerId == null -> "Tracker created"
                         else -> "Tracker updated"
-                    },
+                    }),
                 )
             }
         }
@@ -596,20 +614,16 @@ class OpenTrackViewModel(
 
     private fun mutateDashboard(transform: suspend (Dashboard) -> Dashboard) {
         viewModelScope.launch {
-            runCatching {
-                dashboardMutation.withLock {
-                    val existing = repository.snapshot().dashboards.firstOrNull() ?: Dashboard(name = "Dashboard")
-                    repository.saveDashboard(transform(existing))
-                }
-            }.onFailure { showMessage(it.message ?: "Could not update dashboard") }
+            runCatching { updateDashboard(transform) }
+                .onFailure { showMessage(it.message ?: "Could not update dashboard") }
         }
     }
 
-    private suspend fun ensureDashboardWidget(tracker: TrackerDefinition) {
+    private suspend fun updateDashboard(transform: suspend (Dashboard) -> Dashboard) {
         dashboardMutation.withLock {
             val dashboard = repository.snapshot().dashboards.firstOrNull() ?: Dashboard(name = "Dashboard")
-            if (dashboard.widgets.any { widget -> widget.series.any { it.trackerId == tracker.id } }) return@withLock
-            repository.saveDashboard(dashboard.copy(widgets = dashboard.widgets + defaultWidget(tracker, dashboard.widgets.size)))
+            val updated = transform(dashboard)
+            if (updated != dashboard) repository.saveDashboard(updated)
         }
     }
 
@@ -686,11 +700,11 @@ class OpenTrackViewModel(
         val existingNames = repository.snapshot().trackers.mapTo(hashSetOf()) { it.name.lowercase() }
         selected.filterNot { it.name.lowercase() in existingNames }.forEach { tracker ->
             repository.saveTracker(tracker)
-            ensureDashboardWidget(tracker)
+            updateDashboard { it.withTrackerPinned(tracker, true) }
         }
     }
 
-    private fun showMessage(message: String) = update { it.copy(message = message) }
+    private fun showMessage(message: String) = update { it.copy(message = AppMessage(message)) }
 
     private inline fun update(transform: (InteractionState) -> InteractionState) {
         interaction.value = transform(interaction.value)

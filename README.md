@@ -70,7 +70,7 @@ The GitHub Actions workflow runs JVM tests, Android lint, a debug build, and ins
 
 A tag in the form `vMAJOR.MINOR.PATCH` runs the same checks and then builds, verifies, and publishes a signed APK with its SHA-256 checksum to a GitHub Release. Before tagging a release:
 
-1. Increment `versionCode` and set `versionName` to the tag version without the leading `v` in `app/build.gradle.kts`. The tag must point to the default branch, and `versionCode` must be greater than the value in the previous version tag.
+1. Increment `versionCode` and set `versionName` to the tag version without the leading `v` in `app/build.gradle.kts`. The tag must point to a commit on the default branch, and `versionCode` must exceed every published OpenTrack release’s version code.
 2. Create a protected GitHub Actions environment named `release`. Restrict it to `v*` tags, add required reviewers where appropriate, and store these environment secrets:
    - `OPENTRACK_KEYSTORE_BASE64`: the complete JKS or PKCS12 keystore encoded as Base64
    - `OPENTRACK_KEYSTORE_PASSWORD`

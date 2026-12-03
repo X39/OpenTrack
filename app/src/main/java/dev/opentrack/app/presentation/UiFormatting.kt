@@ -11,6 +11,8 @@ import dev.opentrack.app.ui.model.TrackerGlyphUi
 import dev.opentrack.app.ui.model.TrackerKindUi
 import dev.opentrack.app.ui.theme.SignalPalette
 import java.text.DecimalFormat
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
@@ -179,11 +181,39 @@ internal fun TrackerEntry.numericValue(definition: TrackerDefinition): Double? {
     }
 }
 
-internal fun Duration.toDisplayAmount(unit: String?): Double = when (unit?.trim()?.lowercase()) {
-    "s", "sec", "secs", "second", "seconds" -> toMillis() / 1_000.0
-    "h", "hr", "hrs", "hour", "hours" -> toMillis() / 3_600_000.0
-    "d", "day", "days" -> toMillis() / 86_400_000.0
-    else -> toMillis() / 60_000.0
+private fun millisPerUnit(unit: String?): Long = when (unit?.trim()?.lowercase()) {
+    "s", "sec", "secs", "second", "seconds" -> 1_000L
+    "h", "hr", "hrs", "hour", "hours" -> 3_600_000L
+    "d", "day", "days" -> 86_400_000L
+    else -> 60_000L
+}
+
+internal fun Duration.toDisplayAmount(unit: String?): Double = toMillis().toDouble() / millisPerUnit(unit)
+
+internal fun Duration.toInputAmount(unit: String?): BigDecimal =
+    BigDecimal.valueOf(toMillis()).divide(BigDecimal.valueOf(millisPerUnit(unit)), 12, RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+
+internal fun parseDurationInput(raw: String, unit: String?): Duration? {
+    val text = raw.trim()
+    return try {
+        if (':' in text) {
+            val parts = text.split(':')
+            if (parts.size != 2) return null
+            val hours = parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+            val minutes = parts[1].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+            val millis = Math.addExact(Math.multiplyExact(hours, 3_600_000L), minutes * 60_000L)
+            Duration.ofMillis(millis)
+        } else {
+            val amount = text.replace(',', '.').toBigDecimalOrNull() ?: return null
+            val millis = amount.multiply(BigDecimal.valueOf(millisPerUnit(unit)))
+            if (millis.signum() < 0 || millis >= BigDecimal.valueOf(Long.MAX_VALUE) + BigDecimal.ONE) return null
+            if (millis < BigDecimal("0.5")) return Duration.ZERO
+            Duration.ofMillis(millis.setScale(0, RoundingMode.HALF_UP).longValueExact())
+        }
+    } catch (_: ArithmeticException) {
+        null
+    }
 }
 
 internal val recordedEntryComparator: Comparator<TrackerEntry> =

@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -32,6 +34,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.opentrack.app.ui.component.SignalEmptyState
@@ -88,7 +94,7 @@ fun DashboardEditorScreen(
             ) {
                 item {
                     Text(
-                        "Choose what appears, place smaller widgets two per row, move them into order, and show or hide each graph.",
+                        "Choose what appears, reorder widgets, and show or hide each graph. Compact widgets share a row when space allows.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 6.dp),
@@ -124,6 +130,11 @@ private fun EditorWidgetRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
 ) {
+    val subject = if (item.widget.title.equals(item.trackerName, ignoreCase = true)) {
+        item.widget.title
+    } else {
+        "${item.widget.title}, ${item.trackerName}"
+    }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -140,6 +151,7 @@ private fun EditorWidgetRow(
             }
             SettingSwitch(
                 label = "Show on dashboard",
+                widgetTitle = subject,
                 supporting = "Hide this widget without removing it.",
                 checked = item.visible,
                 onCheckedChange = onToggle,
@@ -149,7 +161,7 @@ private fun EditorWidgetRow(
                 FilterChip(
                     selected = item.widget.size == WidgetSizeUi.COMPACT,
                     onClick = { onSizeChanged(WidgetSizeUi.COMPACT) },
-                    label = { Text("Half width · 2 per row") },
+                    label = { Text("Compact") },
                 )
                 FilterChip(
                     selected = item.widget.size == WidgetSizeUi.WIDE,
@@ -160,6 +172,7 @@ private fun EditorWidgetRow(
             val graphVisible = item.chartStyle != ChartStyleUi.NONE
             SettingSwitch(
                 label = "Show graph",
+                widgetTitle = subject,
                 supporting = if (graphVisible) "Choose how this widget visualizes its entries." else "Only the summary value will be shown.",
                 checked = graphVisible,
                 onCheckedChange = { enabled ->
@@ -206,19 +219,28 @@ private fun EditorWidgetRow(
 @Composable
 private fun SettingSwitch(
     label: String,
+    widgetTitle: String,
     supporting: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .semantics { contentDescription = "$label, $widgetTitle" },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            // The row already announces this label together with the tracker name.
+            Text(label, modifier = Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge)
             Text(
                 supporting,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

@@ -7,7 +7,6 @@ import dev.opentrack.app.domain.model.RecordedAt
 import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerEntry
 import java.time.Duration
-import java.time.Instant
 import java.time.LocalDate
 import kotlin.math.sqrt
 
@@ -68,7 +67,7 @@ object TrackerAnalytics {
                 numericValue(field.kind, field.options.associateBy { it.id }, stored, optionId)
                     ?.let { NumericPoint(entry.id, entry.recordedAt, it) }
             }
-            .sortedWith(compareBy({ it.recordedAt.localDate }, { sortInstant(it.recordedAt) }))
+            .sortedWith(compareBy({ it.recordedAt.localDate }, { it.recordedAt.timelineInstant() }))
             .toList()
     }
 
@@ -121,7 +120,7 @@ object TrackerAnalytics {
     }
 
     fun intervalSummary(entries: List<TrackerEntry>): IntervalSummary? {
-        val instants = entries.map(::sortInstant).sorted()
+        val instants = entries.map { it.recordedAt.timelineInstant() }.sorted()
         if (instants.size < 2) return null
         val intervals = instants.zipWithNext { first, second -> Duration.between(first, second) }
         val averageMillis = intervals.map(Duration::toMillis).average().toLong()
@@ -160,12 +159,5 @@ object TrackerAnalytics {
             }
         }
         FieldKind.TIMESTAMP -> null
-    }
-
-    private fun sortInstant(entry: TrackerEntry): Instant = sortInstant(entry.recordedAt)
-
-    private fun sortInstant(recordedAt: RecordedAt): Instant = when (recordedAt) {
-        is RecordedAt.Day -> recordedAt.localDate.atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
-        is RecordedAt.DateTime -> recordedAt.instant
     }
 }

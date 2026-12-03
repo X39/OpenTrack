@@ -24,6 +24,85 @@ class QuickLogLogicTest {
     private val clock = Clock.fixed(Instant.parse("2026-08-19T08:30:00Z"), ZoneOffset.UTC)
 
     @Test
+    fun `note edits preserve duration values in the configured unit down to a millisecond`() {
+        val tracker = StarterTemplates.instantiate(StarterTemplates.SLEEP, clock = clock)
+        val field = tracker.fields.single()
+        val timestamp = RecordedAt.now(TimestampPrecision.DATE_TIME, clock)
+        for (duration in listOf(Duration.ofHours(8), Duration.ofMillis(1), Duration.ofMillis(28_801_041))) {
+            val stored = mapOf(field.id to FieldValue.DurationValue(duration))
+            val entry = TrackerEntry(trackerId = tracker.id, recordedAt = timestamp, values = stored)
+            val draft = QuickLogLogic.reduce(QuickLogLogic.initial(tracker, entry, clock), QuickLogAction.NoteChanged("Rested"))
+            if (duration == Duration.ofHours(8)) assertThat(draft.ui.value).isEqualTo("8")
+            assertThat(draft.ui.canSave).isTrue()
+            assertThat(QuickLogLogic.values(draft)).isEqualTo(stored)
+        }
+    }
+
+    @Test
+    fun `archived group answers and historical choice payloads survive note edits`() {
+        val old = TrackerField(label = "Old weight", kind = FieldKind.VALUE, archivedAt = clock.instant())
+        val choice = ChoiceOption(label = "Previous session", payloadKind = EnumPayloadKind.DURATION,
+            payloadUnit = "days", archivedAt = clock.instant())
+        val exercise = TrackerField(label = "Exercise", kind = FieldKind.ENUM,
+            options = listOf(choice, ChoiceOption(label = "New session")))
+        val group = TrackerDefinition(name = "Sessions", kind = TrackerKind.GROUP, fields = listOf(old, exercise))
+        val values = mapOf(old.id to FieldValue.Decimal(9.0),
+            exercise.id to FieldValue.Choice(choice.id, FieldValue.DurationValue(Duration.ofMillis(2_000))))
+        val entry = TrackerEntry(trackerId = group.id, recordedAt = RecordedAt.now(TimestampPrecision.DAY, clock), values = values)
+        val draft = QuickLogLogic.reduce(QuickLogLogic.initial(group, entry, clock), QuickLogAction.NoteChanged("Note"))
+        assertThat(draft.ui.canSave).isTrue()
+        assertThat(draft.ui.fields.single().options.single { it.selected }.id).isEqualTo(choice.id)
+        assertThat(QuickLogLogic.values(draft)).isEqualTo(values)
+        assertThat(QuickLogLogic.initial(group, clock = clock).ui.fields.single().options.map { it.id }).doesNotContain(choice.id)
+    }
+
+    @Test
+    fun `hours stepper accepts clock input and tolerates a partially typed duration`() {
+        val sleep = StarterTemplates.instantiate(StarterTemplates.SLEEP, clock = clock)
+        val field = sleep.fields.single().copy(numericInputMode = dev.opentrack.app.domain.model.NumericInputMode.STEPPER)
+        val initial = QuickLogLogic.initial(sleep.copy(fields = listOf(field)), clock = clock)
+        val minute = QuickLogLogic.reduce(initial, QuickLogAction.ValueChanged("0:01"))
+        val stepped = QuickLogLogic.reduce(minute, QuickLogAction.ValueStepped(1))
+        assertThat(stepped.ui.canSave).isTrue()
+        assertThat(QuickLogLogic.values(stepped)[field.id]).isEqualTo(FieldValue.DurationValue(Duration.ofMinutes(61)))
+        val partial = QuickLogLogic.reduce(initial, QuickLogAction.ValueChanged("1:"))
+        val stillPartial = QuickLogLogic.reduce(partial, QuickLogAction.ValueStepped(1))
+        assertThat(stillPartial.ui.value).isEqualTo("1:")
+        assertThat(stillPartial.ui.canSave).isFalse()
+    }
+
+    @Test
+    fun `invalid manual counters never save a prior value`() {
+        val tracker = StarterTemplates.instantiate(StarterTemplates.WATER, clock = clock)
+        var draft = QuickLogLogic.reduce(QuickLogLogic.initial(tracker, clock = clock), QuickLogAction.CounterDeltaChanged("5"))
+        for (raw in listOf("", "-", "9223372036854775808")) {
+            draft = QuickLogLogic.reduce(draft, QuickLogAction.CounterDeltaChanged(raw))
+            assertThat(draft.ui.counterDelta).isEqualTo(raw)
+            assertThat(draft.ui.canSave).isFalse()
+        }
+        draft = QuickLogLogic.reduce(draft, QuickLogAction.CounterDeltaChanged("-3"))
+        assertThat(QuickLogLogic.values(draft)[tracker.fields.single().id]).isEqualTo(FieldValue.Integer(-3))
+    }
+
+    @Test
+    fun `optional answers and timestamps can be cleared on existing entries`() {
+        val whenField = TrackerField(label = "Start", kind = FieldKind.TIMESTAMP, required = false, timestampPrecision = TimestampPrecision.DAY)
+        val yes = TrackerField(label = "Completed", kind = FieldKind.BOOLEAN, required = false)
+        val option = ChoiceOption(label = "Swimming")
+        val exercise = TrackerField(label = "Exercise", kind = FieldKind.ENUM, required = false, options = listOf(option))
+        val group = TrackerDefinition(name = "Training", kind = TrackerKind.GROUP, fields = listOf(yes, whenField, exercise))
+        val date = RecordedAt.now(TimestampPrecision.DAY, clock)
+        val entry = TrackerEntry(trackerId = group.id, recordedAt = date, values = mapOf(
+            yes.id to FieldValue.BooleanValue(false), whenField.id to FieldValue.Timestamp(date),
+            exercise.id to FieldValue.Choice(option.id)))
+        var draft = QuickLogLogic.initial(group, entry, clock)
+        for (field in group.fields) draft = QuickLogLogic.reduce(draft, QuickLogAction.ClearField(field.id))
+        assertThat(draft.ui.canSave).isTrue()
+        assertThat(draft.fieldTimestamps).isEmpty()
+        assertThat(QuickLogLogic.values(draft)).isEmpty()
+    }
+
+    @Test
     fun `enum payload input records its type and unit`() {
         val tracker = StarterTemplates.instantiate(StarterTemplates.WORKOUT_SET, clock = clock)
         val field = tracker.fields.single()
@@ -103,6 +182,54 @@ class QuickLogLogicTest {
         assertThat(draft.ui.canSave).isTrue()
         assertThat(QuickLogLogic.values(draft)[tracker.fields.single().id])
             .isEqualTo(FieldValue.DurationValue(Duration.ofHours(8)))
+    }
+
+    @Test
+    fun `note edits preserve a duration in its displayed unit and explicit changes use that unit`() {
+        val sleep = StarterTemplates.instantiate(StarterTemplates.SLEEP, clock = clock)
+        val eightHours = FieldValue.DurationValue(Duration.ofHours(8))
+        val units = mapOf(
+            "hours" to ("8" to Duration.ofHours(2)),
+            "minutes" to ("480" to Duration.ofMinutes(2)),
+            "seconds" to ("28800" to Duration.ofSeconds(2)),
+        )
+        for ((unit, expected) in units) {
+            val field = sleep.fields.single().copy(unit = unit)
+            val tracker = sleep.copy(fields = listOf(field))
+            val entry = TrackerEntry(
+                trackerId = tracker.id,
+                recordedAt = RecordedAt.DateTime(clock.instant(), ZoneOffset.UTC),
+                values = mapOf(field.id to eightHours),
+            )
+            val initial = QuickLogLogic.initial(tracker, entry, clock)
+            assertThat(initial.ui.value).isEqualTo(expected.first)
+            val noted = QuickLogLogic.reduce(initial, QuickLogAction.NoteChanged("Updated"))
+            assertThat(noted.ui.canSave).isTrue()
+            assertThat(QuickLogLogic.values(noted)).isEqualTo(entry.values)
+            val changed = QuickLogLogic.reduce(noted, QuickLogAction.ValueChanged("2"))
+            assertThat(QuickLogLogic.values(changed)[field.id]).isEqualTo(FieldValue.DurationValue(expected.second))
+        }
+    }
+
+    @Test
+    fun `group duration and choice payload retain persisted milliseconds across a note edit`() {
+        val duration = TrackerField(label = "Elapsed", kind = FieldKind.DURATION, unit = "hours")
+        val option = ChoiceOption(label = "Run", payloadKind = EnumPayloadKind.DURATION, payloadLabel = "Time", payloadUnit = "seconds")
+        val choice = TrackerField(label = "Exercise", kind = FieldKind.ENUM, options = listOf(option))
+        val tracker = TrackerDefinition(name = "Session", kind = TrackerKind.GROUP, fields = listOf(duration, choice))
+        val precise = FieldValue.DurationValue(Duration.ofMillis(1_234))
+        val entry = TrackerEntry(
+            trackerId = tracker.id,
+            recordedAt = RecordedAt.DateTime(clock.instant(), ZoneOffset.UTC),
+            values = mapOf(duration.id to precise, choice.id to FieldValue.Choice(option.id, precise)),
+        )
+        val initial = QuickLogLogic.initial(tracker, entry, clock)
+        assertThat(initial.ui.fields.single { it.id == choice.id }.value).isEqualTo("1.234")
+        val noted = QuickLogLogic.reduce(initial, QuickLogAction.NoteChanged("Updated"))
+        assertThat(QuickLogLogic.values(noted)).isEqualTo(entry.values)
+        val changed = QuickLogLogic.reduce(noted, QuickLogAction.FieldChanged(choice.id, "2.5"))
+        assertThat(QuickLogLogic.values(changed)[choice.id])
+            .isEqualTo(FieldValue.Choice(option.id, FieldValue.DurationValue(Duration.ofMillis(2_500))))
     }
 
     @Test

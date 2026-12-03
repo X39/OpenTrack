@@ -1,10 +1,10 @@
 package dev.opentrack.app.usecase
 
-import dev.opentrack.app.domain.model.DomainValidationException
 import dev.opentrack.app.domain.model.DomainValidator
 import dev.opentrack.app.domain.model.FieldKind
 import dev.opentrack.app.domain.model.FieldValue
 import dev.opentrack.app.domain.model.QuickAddMode
+import dev.opentrack.app.domain.model.QuickPreset
 import dev.opentrack.app.domain.model.RecordedAt
 import dev.opentrack.app.domain.model.TimestampPresetMode
 import dev.opentrack.app.domain.model.TrackerDefinition
@@ -36,6 +36,9 @@ class TrackingActions(
 
         val resolvedPreset = (presetId ?: tracker.quickAdd.defaultPresetId)
             ?.let { id -> tracker.presets.firstOrNull { it.id == id } }
+        if (resolvedPreset != null && !resolvedPreset.usesActiveFieldsAndOptions(tracker)) {
+            return QuickAddResult.NeedsInput(tracker)
+        }
         val values = linkedMapOf<String, FieldValue>()
 
         resolvedPreset?.values?.let(values::putAll)
@@ -105,5 +108,13 @@ class TrackingActions(
 
     suspend fun undo(entryId: String) {
         repository.deleteEntry(entryId)
+    }
+
+    private fun QuickPreset.usesActiveFieldsAndOptions(tracker: TrackerDefinition): Boolean {
+        val activeFields = tracker.fields.filter { it.archivedAt == null }.associateBy { it.id }
+        return timestampModes.keys.all(activeFields::containsKey) && values.all { (fieldId, value) ->
+            val field = activeFields[fieldId] ?: return@all false
+            value !is FieldValue.Choice || field.options.any { it.id == value.optionId && it.archivedAt == null }
+        }
     }
 }

@@ -19,6 +19,9 @@ import dev.opentrack.app.domain.model.TrackerDefinition
 import dev.opentrack.app.domain.model.TrackerEntry
 import dev.opentrack.app.domain.model.TrackerField
 import dev.opentrack.app.domain.model.TrackerKind
+import dev.opentrack.app.presentation.QuickLogLogic
+import dev.opentrack.app.ui.model.QuickLogAction
+import dev.opentrack.app.usecase.TrackingActions
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -41,6 +44,29 @@ class RoomTrackerRepositoryTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun noteEditPreservesArchivedGroupAnswersInTheBackupSnapshot() {
+        runBlocking {
+            val rating = TrackerField(label = "Rating", kind = FieldKind.VALUE)
+            val exercised = TrackerField(label = "Exercised", kind = FieldKind.BOOLEAN)
+            val tracker = TrackerDefinition(name = "Check-in", kind = TrackerKind.GROUP, fields = listOf(rating, exercised))
+            val entry = TrackerEntry(trackerId = tracker.id, recordedAt = RecordedAt.Day(LocalDate.of(2026, 8, 19)),
+                values = mapOf(rating.id to FieldValue.Decimal(4.0), exercised.id to FieldValue.BooleanValue(true)))
+            repository.saveTracker(tracker)
+            repository.saveEntry(entry)
+            repository.saveTracker(tracker.copy(fields = listOf(rating)))
+
+            val current = requireNotNull(repository.getTracker(tracker.id))
+            val draft = QuickLogLogic.initial(current, requireNotNull(repository.getEntry(entry.id)))
+            val edited = QuickLogLogic.reduce(draft, QuickLogAction.NoteChanged("Updated"))
+            TrackingActions(repository).record(current, QuickLogLogic.values(edited), entry.recordedAt, edited.ui.note, entry.id)
+
+            val saved = repository.snapshot().entries.single()
+            assertThat(saved.note).isEqualTo("Updated")
+            assertThat(saved.values).isEqualTo(entry.values)
+        }
     }
 
     @Test

@@ -37,6 +37,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -77,26 +78,52 @@ object LogicalBackupCodec {
     private const val MAX_STRING_BYTES = 4 * 1024 * 1024
 
     fun write(snapshot: BackupSnapshot, output: OutputStream) {
+        require(snapshot.trackers.size <= MAX_ZIP_ENTRIES - 2) { "Backup has too many ZIP entries" }
         DomainValidator.validate(snapshot)
         val snapshotBytes = ByteArrayOutputStream().also { buffer ->
-            SnapshotWriter(DataOutputStream(buffer)).write(snapshot)
+            val limited = LimitedOutputStream(buffer, MAX_SNAPSHOT_BYTES.toLong(), "Backup snapshot is too large")
+            SnapshotWriter(DataOutputStream(limited)).write(snapshot)
         }.toByteArray()
-        require(snapshotBytes.size <= MAX_SNAPSHOT_BYTES) { "Backup snapshot is too large" }
         val checksum = sha256(snapshotBytes)
         val manifest = manifest(snapshot, checksum).toByteArray(StandardCharsets.UTF_8)
 
-        val zip = ZipOutputStream(output)
-        writeEntry(zip, MANIFEST, manifest)
-        writeEntry(zip, SNAPSHOT, snapshotBytes)
-        snapshot.trackers.forEach { definition ->
-            val csv = TrackerCsvExporter.export(
-                definition,
-                snapshot.entries.filter { it.trackerId == definition.id },
-            ).toByteArray(StandardCharsets.UTF_8)
-            writeEntry(zip, csvPath(definition), csv)
+        val entriesByTracker = snapshot.entries.groupBy { it.trackerId }
+        val destination = object : FilterOutputStream(output) {
+            override fun write(bytes: ByteArray, off: Int, len: Int) = out.write(bytes, off, len)
+            override fun close() = flush() // The caller owns the destination.
         }
-        zip.finish()
-        zip.flush()
+        ZipOutputStream(destination).use { zip ->
+            writeEntry(zip, MANIFEST, manifest)
+            writeEntry(zip, SNAPSHOT, snapshotBytes)
+            val csvBudget = MAX_ARCHIVE_BYTES - manifest.size - snapshotBytes.size
+            val csvWriter = LimitedOutputStream(zip, csvBudget, "Backup archive is too large")
+                .bufferedWriter(StandardCharsets.UTF_8)
+            val csvNames = mutableSetOf<String>()
+            snapshot.trackers.forEachIndexed { index, definition ->
+                zip.putNextEntry(ZipEntry(csvPath(definition, index, csvNames)))
+                TrackerCsvExporter.write(definition, entriesByTracker[definition.id].orEmpty(), csvWriter)
+                csvWriter.flush()
+                zip.closeEntry()
+            }
+        }
+    }
+
+    private class LimitedOutputStream(
+        private val destination: OutputStream,
+        private var remaining: Long,
+        private val errorMessage: String,
+    ) : OutputStream() {
+        override fun write(value: Int) {
+            require(remaining > 0) { errorMessage }
+            destination.write(value)
+            remaining--
+        }
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            require(length <= remaining) { errorMessage }
+            destination.write(bytes, offset, length)
+            remaining -= length
+        }
     }
 
     @Throws(BackupValidationException::class)
@@ -231,9 +258,13 @@ object LogicalBackupCodec {
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun csvPath(definition: TrackerDefinition): String {
-        val safe = definition.name.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_').take(48).ifBlank { "tracker" }
-        return "csv/${safe}-${definition.id.take(8)}.csv"
+    private fun csvPath(definition: TrackerDefinition, index: Int, names: MutableSet<String>): String {
+        val unsafe = Regex("[^A-Za-z0-9_-]+")
+        val name = definition.name.replace(unsafe, "_").trim('_').take(48).ifBlank { "tracker" }
+        val id = definition.id.take(8).replace(unsafe, "_")
+        val stem = "$name-$id"
+        // The reserved separator and unique index disambiguate colliding ID prefixes.
+        return if (names.add(stem.lowercase())) "csv/$stem.csv" else "csv/$stem~${index + 1}.csv"
     }
 
     private class SnapshotWriter(private val output: DataOutputStream) {
@@ -278,16 +309,16 @@ object LogicalBackupCodec {
 
         private fun preset(value: QuickPreset) {
             string(value.id); string(value.label); output.writeInt(value.order); nullableString(value.note)
-            output.writeInt(value.values.size)
+            count(value.values.size)
             value.values.toSortedMap().forEach { (fieldId, fieldValue) -> string(fieldId); value(fieldValue) }
-            output.writeInt(value.timestampModes.size)
+            count(value.timestampModes.size)
             value.timestampModes.toSortedMap().forEach { (fieldId, mode) -> string(fieldId); enum(mode) }
         }
 
         private fun entry(value: TrackerEntry) {
             string(value.id); string(value.trackerId); recordedAt(value.recordedAt); nullableString(value.note)
             output.writeLong(value.createdAt.toEpochMilli()); output.writeLong(value.updatedAt.toEpochMilli())
-            output.writeInt(value.values.size)
+            count(value.values.size)
             value.values.toSortedMap().forEach { (fieldId, fieldValue) -> string(fieldId); value(fieldValue) }
         }
 
@@ -328,7 +359,12 @@ object LogicalBackupCodec {
         }
 
         private fun <T> list(values: List<T>, writer: (T) -> Unit) {
-            output.writeInt(values.size); values.forEach(writer)
+            count(values.size)
+            values.forEach(writer)
+        }
+        private fun count(size: Int) {
+            require(size <= MAX_ENTRIES) { "Logical snapshot collection is too large" }
+            output.writeInt(size)
         }
         private fun enum(value: Enum<*>) = string(value.name)
         private fun nullableEnum(value: Enum<*>?) = nullableString(value?.name)

@@ -22,6 +22,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -30,6 +31,52 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class LogicalBackupCodecTest {
+    @Test fun `export enforces restore's ZIP member limit before writing`() {
+        val template = StarterTemplates.instantiate(StarterTemplates.MOMENT)
+        val trackers = List(9_999) { template.copy(id = "tracker-$it") }
+        val output = ByteArrayOutputStream()
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            LogicalBackupCodec.write(BackupSnapshot(trackers, emptyList(), emptyList()), output)
+        }
+
+        assertThat(error).hasMessageThat().contains("too many ZIP entries")
+        assertThat(output.size()).isEqualTo(0)
+    }
+
+    @Test fun `CSV bytes count towards the restore limit during export`() {
+        val rating = StarterTemplates.instantiate(StarterTemplates.ENERGY)
+        val field = rating.fields.single()
+        val option = field.options.first().copy(label = "a".repeat(256 * 1024))
+        val tracker = rating.copy(fields = listOf(field.copy(options = listOf(option) + field.options.drop(1))))
+        val entries = List(256) {
+            TrackerEntry(
+                id = "entry-$it", trackerId = tracker.id,
+                recordedAt = RecordedAt.Day(LocalDate.of(2026, 8, 19)),
+                values = mapOf(field.id to FieldValue.Choice(option.id)),
+            )
+        }
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            LogicalBackupCodec.write(BackupSnapshot(listOf(tracker), entries, emptyList()), ByteArrayOutputStream())
+        }
+        assertThat(error).hasMessageThat().contains("archive is too large")
+    }
+
+    @Test fun `colliding names and arbitrary tracker IDs yield distinct restorable CSV files`() {
+        val moment = StarterTemplates.instantiate(StarterTemplates.MOMENT)
+        val trackers = listOf(moment.copy(id = "../id/same1"), moment.copy(id = "../id/same2"))
+        val output = ByteArrayOutputStream()
+        LogicalBackupCodec.write(BackupSnapshot(trackers, emptyList(), emptyList()), output)
+
+        val result = LogicalBackupCodec.read(output.toByteArray().inputStream())
+        assertThat(result.snapshot.trackers.map { it.id }).containsExactlyElementsIn(trackers.map { it.id })
+        val csvNames = ZipInputStream(output.toByteArray().inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.map { it.name }.filter { it.startsWith("csv/") }.toSet()
+        }
+        assertThat(csvNames).hasSize(2)
+    }
+
     @Test fun `logical backup round trips and validates`() {
         val instant = Instant.parse("2026-08-19T10:15:30Z")
         val definition = StarterTemplates.instantiate(
@@ -93,7 +140,7 @@ class LogicalBackupCodecTest {
         }
         assertThat(names).contains("manifest.json")
         assertThat(names).contains("snapshot.bin")
-        assertThat(names.any { it.startsWith("csv/") && it.endsWith(".csv") }).isTrue()
+        assertThat(names).contains("csv/Weight-${definition.id.take(8)}.csv")
     }
 
     @Test fun `tampered logical snapshot is rejected by checksum validation`() {

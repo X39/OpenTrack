@@ -84,15 +84,14 @@ fun OpenTrackApp(
         var pendingDeleteEntryId by remember { mutableStateOf<String?>(null) }
         val context = LocalContext.current
 
-        LaunchedEffect(state.message, state.undoEntryId) {
+        LaunchedEffect(state.message) {
             val message = state.message ?: return@LaunchedEffect
             val result = snackbarHostState.showSnackbar(
-                message = message,
-                actionLabel = if (state.canUndo) "Undo" else null,
+                message = message.text,
+                actionLabel = if (message.undoEntryId != null) "Undo" else null,
                 withDismissAction = true,
             )
-            if (result == SnackbarResult.ActionPerformed && state.canUndo) viewModel.undoLastQuickLog()
-            else viewModel.clearMessage()
+            viewModel.onMessageResult(message, undo = result == SnackbarResult.ActionPerformed)
         }
 
         BackHandler(
@@ -151,11 +150,14 @@ fun OpenTrackApp(
                         )
                         MainTab.HISTORY -> HistoryScreen(
                             state = state.history,
+                            trackers = state.trackers,
                             onQueryChanged = viewModel::setHistoryQuery,
                             onTrackerFilter = viewModel::cycleHistoryTracker,
                             onDateFilter = viewModel::cycleHistoryRange,
+                            onClearFilters = viewModel::clearHistoryFilters,
                             onOpenEntry = viewModel::editEntry,
-                            onQuickLog = viewModel::openFirstQuickLog,
+                            onQuickLog = viewModel::quickLog,
+                            onCreateTracker = viewModel::createTracker,
                             modifier = screenModifier,
                         )
                         MainTab.SETTINGS -> SettingsScreen(

@@ -70,7 +70,60 @@ class UiModelMapperTest {
         assertThat(all.insights.first().value).isEqualTo("3")
         assertThat((week.charts.single() as DetailChartUi.Line).points).hasSize(1)
         assertThat((month.charts.single() as DetailChartUi.Line).points).hasSize(2)
-        assertThat((all.charts.single() as DetailChartUi.Line).points).hasSize(3)
+        val points = (all.charts.single() as DetailChartUi.Line).points
+        assertThat(points).hasSize(3)
+        val dayInSeconds = 86_400.0
+        assertThat(points[1].x - points[0].x).isEqualTo(90 * dayInSeconds)
+        assertThat(points[2].x - points[1].x).isEqualTo(8 * dayInSeconds)
+    }
+
+    @Test
+    fun `same-day readings use elapsed time at millisecond precision`() {
+        val field = TrackerField(label = "Temperature", kind = FieldKind.VALUE)
+        val tracker = TrackerDefinition(name = "Room", kind = TrackerKind.VALUE, fields = listOf(field))
+        val entries = listOf(0L, 500L, 3_600_000L).map { offset ->
+            TrackerEntry(
+                trackerId = tracker.id,
+                recordedAt = RecordedAt.DateTime(now.plusMillis(offset), ZoneOffset.UTC),
+                values = mapOf(field.id to FieldValue.Decimal(offset.toDouble())),
+            )
+        }
+        val detail = UiModelMapper.detail(tracker, entries, DetailTabUi.OVERVIEW, DateRangeUi.ALL, clock)
+        val line = detail.charts.filterIsInstance<DetailChartUi.Line>().single()
+        assertThat(line.points[1].x - line.points[0].x).isEqualTo(0.5)
+        assertThat(line.points.last().x - line.points.first().x).isEqualTo(3600.0)
+        assertThat(line.startLabel).isEqualTo("2026-08-19 12:00")
+        assertThat(line.endLabel).isEqualTo("2026-08-19 13:00")
+    }
+
+    @Test
+    fun `distribution colors stay with each answer when a range reverses its rank`() {
+        val first = ChoiceOption(id = "a", label = "Walk")
+        val second = ChoiceOption(id = "b", label = "Run")
+        val field = TrackerField(label = "Movement", kind = FieldKind.ENUM, options = listOf(second, first))
+        val flag = TrackerField(label = "Done", kind = FieldKind.BOOLEAN)
+        val tracker = TrackerDefinition(name = "Day", kind = TrackerKind.GROUP, fields = listOf(field, flag))
+        val entries = listOf(10L to true, 9L to true, 8L to true, 3L to true, 2L to false, 1L to false).map { (age, answer) ->
+            TrackerEntry(
+                trackerId = tracker.id,
+                recordedAt = RecordedAt.Day(LocalDate.now(clock).minusDays(age)),
+                values = mapOf(
+                    field.id to FieldValue.Choice(if (answer) first.id else second.id),
+                    flag.id to FieldValue.BooleanValue(answer),
+                ),
+            )
+        }
+        fun distributions(range: DateRangeUi) = UiModelMapper.detail(tracker, entries, DetailTabUi.OVERVIEW, range, clock)
+            .charts.filterIsInstance<DetailChartUi.Distribution>().associateBy { it.title }
+        val week = distributions(DateRangeUi.WEEK)
+        val all = distributions(DateRangeUi.ALL)
+        for (title in listOf("Movement", "Done")) {
+            val recent = week.getValue(title).parts
+            val lifetime = all.getValue(title).parts
+            assertThat(recent.first().label).isNotEqualTo(lifetime.first().label)
+            assertThat(recent.map { it.color }.distinct()).hasSize(2)
+            assertThat(recent.associate { it.label to it.color }).isEqualTo(lifetime.associate { it.label to it.color })
+        }
     }
 
     @Test
@@ -117,7 +170,7 @@ class UiModelMapperTest {
     }
 
     @Test
-    fun `an existing empty dashboard stays empty`() {
+    fun `an unpinned first tracker is absent from both dashboard and editor`() {
         val tracker = TrackerDefinition(name = "Coffee", kind = TrackerKind.TIMESTAMP)
 
         val firstRun = UiModelMapper.dashboard(listOf(tracker), emptyList(), emptyList(), clock)
@@ -128,8 +181,93 @@ class UiModelMapperTest {
             clock,
         )
 
-        assertThat(firstRun.widgets).hasSize(1)
+        assertThat(firstRun.widgets).isEmpty()
+        val editor = UiModelMapper.dashboardEditor(listOf(tracker), emptyList(), emptyList(), clock)
+        assertThat(editor.items).isEmpty()
+        assertThat(editor.hasTrackers).isTrue()
         assertThat(customizedEmpty.widgets).isEmpty()
+    }
+
+    @Test
+    fun `finite history ranges scan the source once and include only their inclusive dates`() {
+        val tracker = TrackerDefinition(id = "moment", name = "Moment", kind = TrackerKind.TIMESTAMP)
+        val today = LocalDate.now(clock)
+        val records = (-1L..8L).map { age ->
+            TrackerEntry(id = age.toString(), trackerId = tracker.id, recordedAt = RecordedAt.Day(today.minusDays(age)))
+        }
+        var reads = 0
+        val entries = object : AbstractList<TrackerEntry>() {
+            override val size = records.size
+            override fun get(index: Int): TrackerEntry {
+                reads++
+                return records[index]
+            }
+        }
+        val history = UiModelMapper.history(listOf(tracker), entries, "", null, DateRangeUi.WEEK, clock)
+
+        assertThat(history.days.flatMap { it.entries }.map { it.id }).containsExactlyElementsIn((0..6).map(Int::toString))
+        assertThat(reads).isEqualTo(entries.size)
+        val overview = UiModelMapper.detail(tracker, records, DetailTabUi.OVERVIEW, DateRangeUi.WEEK, clock)
+        assertThat(overview.entries.map { it.id }).doesNotContain("-1")
+        val all = UiModelMapper.history(listOf(tracker), records, "", null, DateRangeUi.ALL, clock)
+        assertThat(all.days.flatMap { it.entries }.map { it.id }).contains("-1")
+    }
+
+    @Test
+    fun `the entries tab always exposes historical records outside the overview filter`() {
+        val tracker = TrackerDefinition(name = "Moment", kind = TrackerKind.TIMESTAMP)
+        val old = TrackerEntry(trackerId = tracker.id, recordedAt = RecordedAt.Day(LocalDate.now(clock).minusDays(90)))
+
+        val overview = UiModelMapper.detail(tracker, listOf(old), DetailTabUi.OVERVIEW, DateRangeUi.MONTH, clock)
+        val history = UiModelMapper.detail(tracker, listOf(old), DetailTabUi.ENTRIES, DateRangeUi.MONTH, clock)
+
+        assertThat(overview.headline).isEqualTo("No entries in this range")
+        assertThat(history.entries.map { it.id }).containsExactly(old.id)
+        assertThat(history.headline).isEqualTo("Recorded")
+    }
+
+    @Test
+    fun `running total bars show the closing balance of each bucket`() {
+        val field = TrackerField(label = "Serving", kind = FieldKind.COUNTER)
+        val tracker = TrackerDefinition(name = "Water", kind = TrackerKind.COUNTER, fields = listOf(field))
+        val today = LocalDate.now(clock)
+        val entries = listOf(1L, 1L, -1L).mapIndexed { index, delta ->
+            TrackerEntry(
+                trackerId = tracker.id,
+                recordedAt = RecordedAt.Day(if (index < 2) today.minusDays(1) else today),
+                values = mapOf(field.id to FieldValue.Integer(delta)),
+            )
+        }
+        val series = DashboardSeries(trackerId = tracker.id, fieldId = field.id, metric = AnalyticsMetric.COUNTER_RUNNING_TOTAL, aggregation = Aggregation.SUM)
+        val widget = DashboardWidget(kind = DashboardWidgetKind.CHART, chartStyle = ChartStyle.BAR, series = listOf(series))
+        val model = UiModelMapper.dashboard(listOf(tracker), entries, listOf(Dashboard(widgets = listOf(widget))), clock).widgets.single()
+        val bars = (model.chart as WidgetChartUi.Bars).bars
+
+        assertThat(model.metric).isEqualTo("1")
+        assertThat(bars.map { it.value }).containsExactly(2f, 1f).inOrder()
+    }
+
+    @Test
+    fun `calendar counts follow the configured weeks even when the summary period is empty`() {
+        val tracker = TrackerDefinition(
+            name = "Moment", kind = TrackerKind.TIMESTAMP,
+            timestampCalendar = TimestampCalendarConfig(range = CalendarRange.TWELVE_WEEKS),
+        )
+        val today = LocalDate.now(clock)
+        val oldDate = today.minusDays(45)
+        val entries = listOf(oldDate, today.minusDays(100), today.plusDays(1)).map {
+            TrackerEntry(trackerId = tracker.id, recordedAt = RecordedAt.Day(it))
+        }
+        val widget = DashboardWidget(
+            kind = DashboardWidgetKind.CHART,
+            series = listOf(DashboardSeries(trackerId = tracker.id, metric = AnalyticsMetric.OCCURRENCE_COUNT)),
+        )
+        val model = UiModelMapper.dashboard(listOf(tracker), entries, listOf(Dashboard(widgets = listOf(widget))), clock).widgets.single()
+        val calendar = model.chart as WidgetChartUi.Calendar
+
+        assertThat(model.metric).isEqualTo("0 recorded")
+        assertThat(calendar.grid.days.single { it.key == oldDate.toString() }.count).isEqualTo(1)
+        assertThat(calendar.grid.days.sumOf { it.count }).isEqualTo(1)
     }
 
     @Test
@@ -334,6 +472,9 @@ class UiModelMapperTest {
         )
         val joint = detail.charts.filterIsInstance<DetailChartUi.MultiLine>().single()
 
+        assertThat(detail.insights.map { it.label }).containsNoneOf("Average", "Range")
+        val benchOnly = UiModelMapper.detail(tracker, entries.filter { it.id.startsWith("bench") }, DetailTabUi.OVERVIEW, DateRangeUi.ALL, clock)
+        assertThat(benchOnly.insights.map { it.label }).contains("Average")
         assertThat(detail.jointStatisticsAvailable).isTrue()
         assertThat(detail.statisticsMode).isEqualTo(DetailStatisticsModeUi.JOINT)
         assertThat(joint.summary).isEqualTo("3 values across 2 series")
@@ -344,9 +485,9 @@ class UiModelMapperTest {
         assertThat(joint.series.map { it.unit }).containsExactly("kg", "reps").inOrder()
         assertThat(joint.series.map { it.color }.distinct()).hasSize(2)
         assertThat(joint.series.single { it.id == "exercise:bench" }.points.map { it.x })
-            .containsExactly(0f, 2f).inOrder()
+            .containsExactly(Instant.parse("2026-08-17T00:00:00Z").epochSecond.toDouble(), Instant.parse("2026-08-19T00:00:00Z").epochSecond.toDouble()).inOrder()
         assertThat(joint.series.single { it.id == "exercise:push-ups" }.points.map { it.x })
-            .containsExactly(1f)
+            .containsExactly(Instant.parse("2026-08-18T00:00:00Z").epochSecond.toDouble())
     }
 
     @Test

@@ -8,6 +8,7 @@ import dev.opentrack.app.domain.model.CalendarSpan
 import dev.opentrack.app.domain.model.CalendarRange
 import dev.opentrack.app.domain.model.CalendarWeekStart
 import dev.opentrack.app.domain.model.ChoiceOption
+import dev.opentrack.app.domain.model.RecordedAt
 import dev.opentrack.app.domain.model.EnumPayloadKind
 import dev.opentrack.app.domain.model.Dashboard
 import dev.opentrack.app.domain.model.DashboardSeries
@@ -35,6 +36,7 @@ import dev.opentrack.app.ui.model.DashboardEditorUiState
 import dev.opentrack.app.ui.model.DashboardUiState
 import dev.opentrack.app.ui.model.DashboardWidgetUi
 import dev.opentrack.app.ui.model.DateRangeUi
+import dev.opentrack.app.ui.model.DetailTabUi
 import dev.opentrack.app.ui.model.DetailChartUi
 import dev.opentrack.app.ui.model.DetailStatisticsModeUi
 import dev.opentrack.app.ui.model.DistributionPartUi
@@ -94,11 +96,11 @@ internal object UiModelMapper {
         clock: Clock,
     ): HistoryUiState {
         val definitionsById = definitions.associateBy { it.id }
+        val selectedTracker = trackerId?.let(definitionsById::get)
         val normalizedQuery = query.trim().lowercase()
         val today = LocalDate.now(clock)
-        val visible = entries.asSequence()
-            .filter { trackerId == null || it.trackerId == trackerId }
-            .filter { range == null || it in filterRange(entries, range, today) }
+        val visible = filterRange(entries, range ?: DateRangeUi.ALL, today).asSequence()
+            .filter { selectedTracker == null || it.trackerId == selectedTracker.id }
             .mapNotNull { entry -> definitionsById[entry.trackerId]?.let { entry to it } }
             .filter { (entry, definition) ->
                 normalizedQuery.isBlank() ||
@@ -120,8 +122,9 @@ internal object UiModelMapper {
         }
         return HistoryUiState(
             days = days,
-            trackerFilterLabel = trackerId?.let { definitionsById[it]?.name } ?: "All trackers",
-            dateFilterLabel = range?.let { "Last ${it.label}" } ?: "Any time",
+            selectedTrackerId = selectedTracker?.id,
+            selectedTrackerName = selectedTracker?.name,
+            dateRange = range,
             query = query,
             isLoading = false,
         )
@@ -136,7 +139,7 @@ internal object UiModelMapper {
     ): DashboardUiState {
         val today = LocalDate.now(clock)
         val definitionsById = definitions.associateBy { it.id }
-        val configured = dashboards.firstOrNull()?.widgets
+        val widgets = dashboards.firstOrNull()?.widgets
             .orEmpty()
             .filter { it.visible }
             .sortedBy { it.order }
@@ -144,14 +147,6 @@ internal object UiModelMapper {
                 val tracker = widget.series.firstNotNullOfOrNull { definitionsById[it.trackerId] }
                     ?: return@mapNotNull null
                 widget.toUi(tracker, entries.filter { it.trackerId == tracker.id }, today, weekStartsMonday)
-            }
-        val widgets = if (dashboards.isNotEmpty()) configured else definitions
-            .filter { it.archivedAt == null }
-            .sortedBy { it.order }
-            .take(6)
-            .map { tracker ->
-                val trackerEntries = entries.filter { it.trackerId == tracker.id }
-                derivedWidget(tracker, trackerEntries, today, weekStartsMonday)
             }
         return DashboardUiState(
             dateLabel = today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
@@ -178,6 +173,7 @@ internal object UiModelMapper {
                     visible = widget.visible,
                     chartStyle = widget.chartStyle.toUi(),
                     availableChartStyles = compatibleChartStyles(widget.series.single().metric),
+                    trackerName = tracker.name,
                 )
             },
             hasTrackers = definitions.any { it.archivedAt == null },
@@ -187,19 +183,22 @@ internal object UiModelMapper {
     fun detail(
         definition: TrackerDefinition,
         allEntries: List<TrackerEntry>,
-        tab: dev.opentrack.app.ui.model.DetailTabUi,
+        tab: DetailTabUi,
         range: DateRangeUi,
         clock: Clock,
         weekStartsMonday: Boolean = true,
         statisticsMode: DetailStatisticsModeUi = DetailStatisticsModeUi.JOINT,
     ): TrackerDetailUiState {
         val today = LocalDate.now(clock)
-        val entries = filterRange(allEntries.filter { it.trackerId == definition.id }, range, today)
+        val trackerEntries = allEntries.filter { it.trackerId == definition.id }
+        val visibleRange = if (tab == DetailTabUi.ENTRIES) DateRangeUi.ALL else range
+        val entries = filterRange(trackerEntries, visibleRange, today)
             .sortedWith(recordedEntryComparator)
         val latest = entries.lastOrNull()
         val summary = trackerSummaries(listOf(definition), allEntries, true, clock).single()
-        val numeric = entries.mapNotNull { it.numericValue(definition) }
-        val charts = detailCharts(definition, entries, today, weekStartsMonday)
+        val numeric = overviewValues(definition, entries)
+        val chronological = entries.sortedBy { it.recordedAt.timelineInstant() }
+        val charts = detailCharts(definition, chronological, today, weekStartsMonday)
         val jointStatisticsAvailable = charts.any { it is DetailChartUi.MultiLine }
         val insights = buildList {
             add(InsightUi("Entries", entries.size.toString()))
@@ -217,12 +216,28 @@ internal object UiModelMapper {
             range = range,
             statisticsMode = if (jointStatisticsAvailable) statisticsMode else DetailStatisticsModeUi.INDIVIDUAL,
             jointStatisticsAvailable = jointStatisticsAvailable,
-            headline = latest?.primaryValue(definition) ?: "No entries yet",
-            headlineContext = latest?.recordedAt?.fullLabel(today) ?: "Tap + to record your first entry",
+            headline = latest?.primaryValue(definition) ?: if (trackerEntries.isEmpty()) "No entries yet" else "No entries in this range",
+            headlineContext = latest?.recordedAt?.fullLabel(today)
+                ?: if (trackerEntries.isEmpty()) "Tap + to record your first entry" else "Choose a wider date range",
             insights = insights,
             charts = charts,
             entries = entries.asReversed().map { it.toUi(definition, today) },
         )
+    }
+
+    private fun overviewValues(tracker: TrackerDefinition, entries: List<TrackerEntry>): List<Double> {
+        val field = tracker.fields.firstOrNull { it.archivedAt == null } ?: return emptyList()
+        var optionId: String? = null
+        return entries.mapNotNull { entry ->
+            val number = field.numericValue(entry, null) ?: return@mapNotNull null
+            val choice = entry.values[field.id]
+            if (field.kind == FieldKind.ENUM && choice is FieldValue.Choice) {
+                // Each option can measure a different exercise, unit or quantity.
+                if (optionId != null && choice.optionId != optionId) return emptyList()
+                optionId = choice.optionId
+            }
+            number
+        }
     }
 
     fun settings(preferences: UserPreferences) = SettingsUiState(
@@ -266,6 +281,7 @@ internal object UiModelMapper {
             id = id,
             trackerId = tracker.id,
             title = title?.takeIf { it.isNotBlank() } ?: tracker.name,
+            quickActionLabel = "Log ${tracker.name}",
             glyph = tracker.glyphUi(),
             accent = tracker.accentUi(),
             metric = configured.metricLabel(tracker, field, ranged, values, today),
@@ -274,7 +290,7 @@ internal object UiModelMapper {
                 else -> latest?.recordedAt?.fullLabel(today) ?: "No entries yet"
             },
             chart = configured.chart(
-                chartStyle, bucket, field, ranged, values, today,
+                chartStyle, bucket, field, ranged, values, entries, today,
                 tracker.timestampCalendar, weekStartsMonday,
             ),
             size = if (span == WidgetSpan.WIDE) WidgetSizeUi.WIDE else WidgetSizeUi.COMPACT,
@@ -366,49 +382,44 @@ internal object UiModelMapper {
         field: TrackerField?,
         entries: List<TrackerEntry>,
         sourceValues: List<SeriesValue>,
+        calendarEntries: List<TrackerEntry>,
         today: LocalDate,
         calendarConfig: TimestampCalendarConfig,
         weekStartsMonday: Boolean,
     ): WidgetChartUi {
         if (style == ChartStyle.NONE) return WidgetChartUi.None
-        if (entries.isEmpty()) return WidgetChartUi.None
         val resolvedStyle = if (style != ChartStyle.AUTO) style else when (metric) {
             AnalyticsMetric.OCCURRENCE_COUNT, AnalyticsMetric.LAST_RECORDED -> ChartStyle.CALENDAR
             AnalyticsMetric.ENUM_COUNT, AnalyticsMetric.TRUE_COUNT, AnalyticsMetric.TRUE_RATE -> ChartStyle.DISTRIBUTION
             else -> ChartStyle.LINE
         }
         if (resolvedStyle == ChartStyle.CALENDAR) {
-            return WidgetChartUi.Calendar(
-                calendar(entries, today, calendarConfig, weekStartsMonday),
-                "${entries.size} entries",
-            )
+            val grid = calendar(calendarEntries, today, calendarConfig, weekStartsMonday)
+            val count = grid.days.sumOf { it.count }
+            return if (count == 0) WidgetChartUi.None else WidgetChartUi.Calendar(grid, "$count entries")
         }
+        if (entries.isEmpty()) return WidgetChartUi.None
         if (resolvedStyle == ChartStyle.DISTRIBUTION || resolvedStyle == ChartStyle.DONUT) {
             val parts = field?.let { distribution(it, entries) }.orEmpty()
             if (parts.isNotEmpty()) return if (resolvedStyle == ChartStyle.DONUT) {
                 WidgetChartUi.Donut(parts, "${entries.size} entries")
             } else WidgetChartUi.Distribution(parts, "${entries.size} entries")
         }
+        val chronological = sourceValues.sortedBy { it.entry.recordedAt.timelineInstant() }
         val values = if (metric == AnalyticsMetric.COUNTER_RUNNING_TOTAL) {
             var total = 0.0
-            sourceValues.map { value -> total += value.value; value.copy(value = total) }
-        } else sourceValues
+            chronological.map { value -> total += value.value; value.copy(value = total) }
+        } else chronological
         if (values.isEmpty()) return WidgetChartUi.None
         if (resolvedStyle == ChartStyle.BAR) {
+            val barAggregation = if (metric == AnalyticsMetric.COUNTER_RUNNING_TOTAL) Aggregation.LAST else aggregation
             val bars = values.groupBy { it.entry.bucketLabel(bucket) }.map { (label, points) ->
-                val value = aggregate(points.map(SeriesValue::value), aggregation) ?: 0.0
+                val value = aggregate(points.map(SeriesValue::value), barAggregation) ?: 0.0
                 ChartBarUi(label, value.toFloat(), formatNumber(value, field?.decimalPlaces ?: 2))
             }.takeLast(12)
             return WidgetChartUi.Bars(bars, "${values.size} values")
         }
-        val points = values.mapIndexed { index, value ->
-                ChartPointUi(
-                    x = index.toFloat(),
-                    y = value.value.toFloat(),
-                    label = value.entry.recordedAt.localDate.toString(),
-                    valueLabel = formatNumber(value.value, field?.decimalPlaces ?: 2),
-                )
-            }
+        val points = values.map { it.entry.chartPoint(it.value, field?.decimalPlaces ?: 2) }
         return when (resolvedStyle) {
             ChartStyle.AREA -> WidgetChartUi.Area(points, "${values.size} values")
             ChartStyle.SCATTER -> WidgetChartUi.Scatter(points, "${values.size} values")
@@ -435,60 +446,6 @@ internal object UiModelMapper {
         }
     }
 
-    private fun derivedWidget(
-        tracker: TrackerDefinition,
-        entries: List<TrackerEntry>,
-        today: LocalDate,
-        weekStartsMonday: Boolean,
-    ) = DashboardWidgetUi(
-        id = "derived-${tracker.id}",
-        trackerId = tracker.id,
-        title = tracker.name,
-        glyph = tracker.glyphUi(),
-        accent = tracker.accentUi(),
-        metric = widgetMetric(tracker, entries),
-            context = entries.maxWithOrNull(recordedEntryComparator)?.recordedAt?.fullLabel(today) ?: "No entries yet",
-            chart = chart(tracker, entries.sortedWith(recordedEntryComparator), today, weekStartsMonday),
-    )
-
-    private fun widgetMetric(tracker: TrackerDefinition, entries: List<TrackerEntry>): String {
-        val latest = entries.maxWithOrNull(recordedEntryComparator)
-        return when (tracker.kind) {
-            TrackerKind.TIMESTAMP -> "${entries.size} recorded"
-            TrackerKind.COUNTER -> {
-                val total = entries.sumOf { it.numericValue(tracker) ?: 0.0 }
-                formatNumber(total, 0)
-            }
-            else -> latest?.primaryValue(tracker) ?: "Not tracked"
-        }
-    }
-
-    private fun chart(
-        tracker: TrackerDefinition,
-        entries: List<TrackerEntry>,
-        today: LocalDate,
-        weekStartsMonday: Boolean,
-    ): WidgetChartUi = when (tracker.kind) {
-        TrackerKind.VALUE, TrackerKind.COUNTER, TrackerKind.DURATION -> {
-            val points = numericPoints(tracker, entries)
-            if (points.isEmpty()) WidgetChartUi.None else WidgetChartUi.Sparkline(
-                points = points,
-                summary = "${points.size} values",
-            )
-        }
-        TrackerKind.ENUM, TrackerKind.RADIO, TrackerKind.BOOLEAN -> {
-            val parts = distribution(tracker, entries)
-            if (parts.isEmpty()) WidgetChartUi.None else WidgetChartUi.Distribution(
-                parts = parts,
-                summary = "${entries.size} entries",
-            )
-        }
-        TrackerKind.TIMESTAMP, TrackerKind.GROUP -> {
-            val grid = calendar(entries, today, tracker.timestampCalendar, weekStartsMonday)
-            if (entries.isEmpty()) WidgetChartUi.None else WidgetChartUi.Calendar(grid, "${entries.size} entries")
-        }
-    }
-
     private fun detailCharts(
         tracker: TrackerDefinition,
         entries: List<TrackerEntry>,
@@ -502,8 +459,8 @@ internal object UiModelMapper {
                     title = "Trend",
                     summary = "${points.size} values",
                     points = points,
-                    startLabel = entries.first().recordedAt.localDate.toString(),
-                    endLabel = entries.last().recordedAt.localDate.toString(),
+                    startLabel = points.first().label,
+                    endLabel = points.last().label,
                 ),
             )
         }
@@ -626,19 +583,28 @@ internal object UiModelMapper {
         entries: List<TrackerEntry>,
     ): List<ChartPointUi> {
         var runningTotal = 0.0
-        return entries.mapIndexedNotNull { index, entry ->
-            val raw = entry.numericValue(tracker) ?: return@mapIndexedNotNull null
+        return entries.mapNotNull { entry ->
+            val raw = entry.numericValue(tracker) ?: return@mapNotNull null
             val value = if (tracker.kind == TrackerKind.COUNTER) {
                 runningTotal += raw
                 runningTotal
             } else raw
-            ChartPointUi(
-                x = index.toFloat(),
-                y = value.toFloat(),
-                label = entry.recordedAt.localDate.toString(),
-                valueLabel = formatNumber(value),
-            )
+            entry.chartPoint(value)
         }
+    }
+
+    private fun TrackerEntry.chartPoint(value: Double, decimalPlaces: Int = 2): ChartPointUi {
+        val instant = recordedAt.timelineInstant()
+        val label = when (recordedAt) {
+            is RecordedAt.Day -> recordedAt.localDate.toString()
+            is RecordedAt.DateTime -> "${recordedAt.localDate} ${recordedAt.timeLabel()}"
+        }
+        return ChartPointUi(
+            x = instant.epochSecond + instant.nano / 1_000_000_000.0,
+            y = value.toFloat(),
+            label = label,
+            valueLabel = formatNumber(value, decimalPlaces),
+        )
     }
 
     private fun enumPayloadCharts(
@@ -673,34 +639,24 @@ internal object UiModelMapper {
         option: ChoiceOption,
         entries: List<TrackerEntry>,
     ): List<ChartPointUi> {
-        return entries.mapIndexedNotNull { entryIndex, entry ->
-            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapIndexedNotNull null
-            if (choice.optionId != option.id) return@mapIndexedNotNull null
+        return entries.mapNotNull { entry ->
+            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapNotNull null
+            if (choice.optionId != option.id) return@mapNotNull null
             val value = when (val payload = choice.payload) {
                 is FieldValue.Decimal -> payload.value
                 is FieldValue.Integer -> payload.value.toDouble()
                 is FieldValue.DurationValue -> payload.value.toDisplayAmount(option.payloadUnit)
                 else -> null
-            } ?: return@mapIndexedNotNull null
-            ChartPointUi(
-                x = entryIndex.toFloat(),
-                y = value.toFloat(),
-                label = entry.recordedAt.localDate.toString(),
-                valueLabel = formatNumber(value, field.decimalPlaces),
-            )
+            } ?: return@mapNotNull null
+            entry.chartPoint(value, field.decimalPlaces)
         }
     }
 
     private fun radioScoreChart(field: TrackerField, entries: List<TrackerEntry>): DetailChartUi.Line? {
-        val points = entries.mapIndexedNotNull { entryIndex, entry ->
-            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapIndexedNotNull null
-            val score = field.options.firstOrNull { it.id == choice.optionId }?.radioScore ?: return@mapIndexedNotNull null
-            ChartPointUi(
-                x = entryIndex.toFloat(),
-                y = score.toFloat(),
-                label = entry.recordedAt.localDate.toString(),
-                valueLabel = formatNumber(score),
-            )
+        val points = entries.mapNotNull { entry ->
+            val choice = entry.values[field.id] as? FieldValue.Choice ?: return@mapNotNull null
+            val score = field.options.firstOrNull { it.id == choice.optionId }?.radioScore ?: return@mapNotNull null
+            entry.chartPoint(score)
         }
         return points.takeIf { it.isNotEmpty() }?.let {
             DetailChartUi.Line(
@@ -719,23 +675,18 @@ internal object UiModelMapper {
         entries: List<TrackerEntry>,
     ): List<ChartPointUi> {
         var runningTotal = 0.0
-        return entries.mapIndexedNotNull { entryIndex, entry ->
+        return entries.mapNotNull { entry ->
             val raw = when (val value = entry.values[field.id]) {
                 is FieldValue.Decimal -> value.value
                 is FieldValue.Integer -> value.value.toDouble()
                 is FieldValue.DurationValue -> value.value.toDisplayAmount(field.unit)
                 else -> null
-            } ?: return@mapIndexedNotNull null
+            } ?: return@mapNotNull null
             val plotted = if (field.kind == FieldKind.COUNTER) {
                 runningTotal += raw
                 runningTotal
             } else raw
-            ChartPointUi(
-                x = entryIndex.toFloat(),
-                y = plotted.toFloat(),
-                label = entry.recordedAt.localDate.toString(),
-                valueLabel = formatNumber(plotted, field.decimalPlaces),
-            )
+            entry.chartPoint(plotted, field.decimalPlaces)
         }
     }
 
@@ -776,6 +727,11 @@ internal object UiModelMapper {
         ) + charts
     }
 
+    private val distributionPalette = listOf(
+        SignalPalette.Moss, SignalPalette.Sky, SignalPalette.Coral, SignalPalette.Lilac,
+        SignalPalette.Sun, SignalPalette.Rose, SignalPalette.Indigo,
+    )
+
     private fun distribution(
         tracker: TrackerDefinition,
         entries: List<TrackerEntry>,
@@ -788,17 +744,23 @@ internal object UiModelMapper {
         field: TrackerField,
         entries: List<TrackerEntry>,
     ): List<DistributionPartUi> {
-        val colors = listOf(SignalPalette.Moss, SignalPalette.Sky, SignalPalette.Coral, SignalPalette.Lilac)
-        val labels = entries.mapNotNull { entry ->
-            when (val value = entry.values[field.id]) {
-                is FieldValue.Choice -> field.options.firstOrNull { it.id == value.optionId }?.label
-                is FieldValue.BooleanValue -> if (value.value) "Yes" else "No"
-                else -> null
+        val parts = if (field.kind == FieldKind.BOOLEAN) {
+            val counts = entries.mapNotNull { (it.values[field.id] as? FieldValue.BooleanValue)?.value }
+                .groupingBy { it }.eachCount()
+            listOf(
+                DistributionPartUi("Yes", counts.getOrDefault(true, 0).toFloat(), SignalPalette.Moss),
+                DistributionPartUi("No", counts.getOrDefault(false, 0).toFloat(), SignalPalette.Sky),
+            )
+        } else {
+            val counts = entries.mapNotNull { (it.values[field.id] as? FieldValue.Choice)?.optionId }
+                .groupingBy { it }.eachCount()
+            // Allocate colors from the complete definition, including archived options with history.
+            field.options.sortedBy { it.id }.mapIndexed { index, option ->
+                val color = option.colorArgb?.let { Color(it.toULong()) } ?: distributionPalette[index % distributionPalette.size]
+                DistributionPartUi(option.label, counts.getOrDefault(option.id, 0).toFloat(), color)
             }
         }
-        return labels.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.mapIndexed { index, item ->
-            DistributionPartUi(item.key, item.value.toFloat(), colors[index % colors.size])
-        }
+        return parts.filter { it.value > 0f }.sortedByDescending { it.value }
     }
 
     private fun calendar(
@@ -816,8 +778,6 @@ internal object UiModelMapper {
         config: TimestampCalendarConfig,
         weekStartsMonday: Boolean,
     ): CalendarGridUi {
-        val counts = dates.groupingBy { it }.eachCount()
-        val max = counts.values.maxOrNull()?.coerceAtLeast(1) ?: 1
         val firstDay = when (config.weekStart) {
             CalendarWeekStart.APP_DEFAULT -> if (weekStartsMonday) DayOfWeek.MONDAY else DayOfWeek.SUNDAY
             CalendarWeekStart.MONDAY -> DayOfWeek.MONDAY
@@ -835,6 +795,9 @@ internal object UiModelMapper {
         }
         val lastDate = today.plusDays(daysUntilWeekEnd.toLong())
         val firstDate = lastDate.minusDays((totalDays - 1).toLong())
+        val visibleDates = firstDate..today
+        val counts = dates.asSequence().filter { it in visibleDates }.groupingBy { it }.eachCount()
+        val max = counts.values.maxOrNull() ?: 1
         val days = (0L until totalDays.toLong()).map { offset ->
             val date = firstDate.plusDays(offset)
             val count = counts[date] ?: 0
@@ -874,8 +837,8 @@ internal object UiModelMapper {
             DateRangeUi.YEAR -> 365L
             DateRangeUi.ALL -> return entries
         }
-        val first = today.minusDays(days - 1)
-        return entries.filter { !it.recordedAt.localDate.isBefore(first) }
+        val dates = today.minusDays(days - 1)..today
+        return entries.filter { it.recordedAt.localDate in dates }
     }
 
     private fun TimeRangePreset.toUi() = when (this) {

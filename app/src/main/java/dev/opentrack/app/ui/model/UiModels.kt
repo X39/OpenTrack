@@ -2,6 +2,7 @@ package dev.opentrack.app.ui.model
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import dev.opentrack.app.domain.model.newId
 
 @Immutable
 enum class TrackerKindUi(val label: String, val description: String) {
@@ -12,7 +13,10 @@ enum class TrackerKindUi(val label: String, val description: String) {
     GROUP("Group", "Record several related fields together"),
     BOOLEAN("Yes / No", "Track a simple state"),
     COUNTER("Counter", "Add or subtract a running amount"),
-    DURATION("Duration", "Track elapsed time"),
+    DURATION("Duration", "Track elapsed time");
+
+    val supportsQuickPreset: Boolean
+        get() = this != MOMENT && this != COUNTER && this != GROUP
 }
 
 @Immutable
@@ -59,7 +63,7 @@ enum class WidgetMetricUi(val label: String) {
 
 @Immutable
 data class ChartPointUi(
-    val x: Float,
+    val x: Double,
     val y: Float,
     val label: String,
     val valueLabel: String = y.toString(),
@@ -182,11 +186,14 @@ data class HistoryDayUi(val label: String, val entries: List<EntryUi>)
 @Immutable
 data class HistoryUiState(
     val days: List<HistoryDayUi> = emptyList(),
-    val trackerFilterLabel: String = "All trackers",
-    val dateFilterLabel: String = "Any time",
+    val selectedTrackerId: String? = null,
+    val selectedTrackerName: String? = null,
+    val dateRange: DateRangeUi? = null,
     val query: String = "",
     val isLoading: Boolean = false,
-)
+) {
+    val hasFilters: Boolean get() = selectedTrackerId != null || dateRange != null || query.isNotBlank()
+}
 
 @Immutable
 data class OnboardingTemplateUi(
@@ -306,6 +313,7 @@ data class DashboardEditorItemUi(
     val visible: Boolean = true,
     val chartStyle: ChartStyleUi = ChartStyleUi.AUTO,
     val availableChartStyles: List<ChartStyleUi> = listOf(ChartStyleUi.AUTO),
+    val trackerName: String = widget.title,
 )
 
 @Immutable
@@ -383,6 +391,9 @@ enum class QuickLogModeUi(val label: String) {
 data class TrackerBuilderUiState(
     val step: Int = 0,
     val editingTrackerId: String? = null,
+    val trackerId: String = editingTrackerId ?: newId(),
+    val primaryFieldId: String = newId(),
+    val saving: Boolean = false,
     val selectedTemplateId: String? = null,
     val templates: List<BuilderTemplateUi> = emptyList(),
     val name: String = "",
@@ -402,15 +413,22 @@ data class TrackerBuilderUiState(
     val fields: List<BuilderFieldUi> = emptyList(),
     val quickLogMode: QuickLogModeUi = QuickLogModeUi.SMART,
     val quickPreset: String = "",
-    val counterDelta: Int = 1,
+    val quickAddEdited: Boolean = false,
+    val quickPresetError: String? = null,
+    val counterDelta: String = "1",
+    val preserveZeroCounterDelta: Boolean = false,
     val numericInputMode: NumericInputModeUi = NumericInputModeUi.KEYBOARD,
     val numericInputStep: String = "1",
     val addToDashboard: Boolean = true,
+    val initiallyPinned: Boolean = false,
     val editingOptionId: String? = null,
     val editingFieldId: String? = null,
     val canContinue: Boolean = false,
     val errorMessage: String? = null,
-)
+) {
+    val validCounterDelta: Long?
+        get() = counterDelta.toLongOrNull()?.takeIf { it != 0L || preserveZeroCounterDelta }
+}
 
 sealed interface TrackerBuilderAction {
     data object Back : TrackerBuilderAction
@@ -432,7 +450,7 @@ sealed interface TrackerBuilderAction {
     data class UnitChanged(val value: String) : TrackerBuilderAction
     data class QuickModeSelected(val mode: QuickLogModeUi) : TrackerBuilderAction
     data class QuickPresetChanged(val value: String) : TrackerBuilderAction
-    data class CounterDeltaChanged(val value: Int) : TrackerBuilderAction
+    data class CounterDeltaChanged(val value: String) : TrackerBuilderAction
     data class NumericInputModeChanged(val value: NumericInputModeUi) : TrackerBuilderAction
     data class NumericInputStepChanged(val value: String) : TrackerBuilderAction
     data class AddToDashboardChanged(val value: Boolean) : TrackerBuilderAction
@@ -507,7 +525,7 @@ data class QuickLogUiState(
     val numericInputStep: Double = 1.0,
     val options: List<QuickLogOptionUi> = emptyList(),
     val fields: List<QuickLogFieldUi> = emptyList(),
-    val counterDelta: Int = 1,
+    val counterDelta: String = "1",
     val note: String = "",
     val editingEntryId: String? = null,
     val canSave: Boolean = true,
@@ -523,7 +541,8 @@ sealed interface QuickLogAction {
     data object CounterIncrement : QuickLogAction
     data object CounterDecrement : QuickLogAction
     data object CounterCorrection : QuickLogAction
-    data class CounterDeltaChanged(val value: Int) : QuickLogAction
+    data class CounterDeltaChanged(val value: String) : QuickLogAction
+    data class ClearField(val fieldId: String) : QuickLogAction
     data class ValueChanged(val value: String) : QuickLogAction
     data class ValueStepped(val direction: Int) : QuickLogAction
     data class OptionSelected(val id: String) : QuickLogAction
@@ -533,3 +552,7 @@ sealed interface QuickLogAction {
     data class EditFieldTimestamp(val fieldId: String) : QuickLogAction
     data class NoteChanged(val value: String) : QuickLogAction
 }
+
+internal fun String.signedCounterLabel(): String = toLongOrNull()?.let {
+    if (it >= 0) "+$it" else it.toString()
+} ?: "—"

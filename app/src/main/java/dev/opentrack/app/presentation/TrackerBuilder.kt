@@ -68,6 +68,8 @@ internal object TrackerBuilderLogic {
         return recalculate(
             TrackerBuilderUiState(
                 editingTrackerId = existing.id.takeIf { editing },
+                trackerId = existing.id,
+                primaryFieldId = primary?.id ?: newId(),
                 selectedTemplateId = selectedTemplateId,
                 templates = builderTemplateUi(),
                 name = existing.name,
@@ -109,7 +111,8 @@ internal object TrackerBuilderLogic {
                         value?.toEditableString(primary)
                     }
                     .orEmpty(),
-                counterDelta = primary?.counterQuickDelta?.toInt() ?: 1,
+                counterDelta = (primary?.counterQuickDelta ?: 1L).toString(),
+                preserveZeroCounterDelta = editing && primary?.counterQuickDelta == 0L,
                 addToDashboard = true,
                 canContinue = true,
             ),
@@ -119,7 +122,7 @@ internal object TrackerBuilderLogic {
     fun reduce(state: TrackerBuilderUiState, action: TrackerBuilderAction): TrackerBuilderUiState {
         val next = when (action) {
             TrackerBuilderAction.Back -> state.copy(step = (state.step - 1).coerceAtLeast(0), errorMessage = null)
-            TrackerBuilderAction.Next -> if (canContinue(state)) {
+            TrackerBuilderAction.Next -> if (state.canContinue) {
                 state.copy(step = (state.step + 1).coerceAtMost(LAST_STEP), errorMessage = null)
             } else state.copy(errorMessage = validationMessage(state))
             TrackerBuilderAction.Save -> state
@@ -132,7 +135,12 @@ internal object TrackerBuilderLogic {
             } else state
             is TrackerBuilderAction.NameChanged -> state.copy(name = action.value, errorMessage = null)
             is TrackerBuilderAction.KindSelected -> if (state.editingTrackerId == null) {
-                withDefaults(state.copy(kind = action.kind, selectedTemplateId = null, errorMessage = null))
+                withDefaults(state.copy(
+                    kind = action.kind,
+                    selectedTemplateId = null,
+                    quickLogMode = if (action.kind.supportsQuickPreset) state.quickLogMode else QuickLogModeUi.SMART,
+                    errorMessage = null,
+                ))
             } else state
             is TrackerBuilderAction.PrecisionSelected -> state.copy(precision = action.precision)
             is TrackerBuilderAction.GlyphSelected -> state.copy(glyph = action.glyph)
@@ -148,16 +156,17 @@ internal object TrackerBuilderLogic {
                 state.copy(unit = action.value)
             } else state
             is TrackerBuilderAction.QuickModeSelected -> state.copy(
-                quickLogMode = if (state.kind in setOf(
-                        TrackerKindUi.MOMENT,
-                        TrackerKindUi.COUNTER,
-                        TrackerKindUi.GROUP,
-                    )
-                ) QuickLogModeUi.SMART else action.mode,
+                quickLogMode = if (state.kind?.supportsQuickPreset == true) action.mode else QuickLogModeUi.SMART,
+                quickAddEdited = state.quickAddEdited || action.mode != state.quickLogMode,
+                errorMessage = null,
             )
-            is TrackerBuilderAction.QuickPresetChanged -> state.copy(quickPreset = action.value)
+            is TrackerBuilderAction.QuickPresetChanged -> state.copy(
+                quickPreset = action.value, quickAddEdited = state.quickAddEdited || action.value != state.quickPreset,
+                errorMessage = null,
+            )
             is TrackerBuilderAction.CounterDeltaChanged -> state.copy(
-                counterDelta = action.value.coerceIn(-9999, 9999).let { if (it == 0) 1 else it },
+                counterDelta = action.value,
+                preserveZeroCounterDelta = state.preserveZeroCounterDelta && action.value == state.counterDelta,
             )
             is TrackerBuilderAction.NumericInputModeChanged -> state.copy(numericInputMode = action.value)
             is TrackerBuilderAction.NumericInputStepChanged -> state.copy(numericInputStep = action.value)
@@ -303,14 +312,16 @@ internal object TrackerBuilderLogic {
                 val fieldKind = if (kind == TrackerKind.RADIO) BuilderFieldKindUi.RATING else BuilderFieldKindUi.CHOICE
                 listOf(
                     TrackerField(
-                        id = previous?.id ?: newId(),
+                        id = previous?.id ?: state.primaryFieldId,
                         label = previous?.label ?: standaloneFieldLabel(kind),
                         kind = previous?.kind ?: kindUi.toDomainField(),
                         required = previous?.required ?: true,
                         unit = previous?.unit ?: state.unit.trim().ifBlank { null },
                         decimalPlaces = previous?.decimalPlaces ?: 2,
                         counterQuickDelta = if (kind == TrackerKind.COUNTER) {
-                            state.counterDelta.toLong()
+                            requireNotNull(state.validCounterDelta) {
+                                "Enter a nonzero whole number"
+                            }
                         } else previous?.counterQuickDelta ?: 1,
                         numericInputMode = state.numericInputMode.toDomain(),
                         numericInputStep = requireNotNull(parseStep(state.numericInputStep)) { "Enter a positive step size" },
@@ -330,18 +341,22 @@ internal object TrackerBuilderLogic {
             }
         }
         require(kind != TrackerKind.GROUP || fields.isNotEmpty()) { "Add at least one field" }
-        val preset = buildPreset(state, kind, fields)
-        if (state.quickLogMode == QuickLogModeUi.PRESET && kind !in setOf(
-                TrackerKind.TIMESTAMP,
-                TrackerKind.COUNTER,
-                TrackerKind.GROUP,
-            )
-        ) {
-            require(preset != null) { "Enter a valid one-tap value or exact option name" }
+        val savedPresets = existing?.presets.orEmpty().toMutableList()
+        val quickAdd = if (existing != null && !state.quickAddEdited) {
+            existing.quickAdd
+        } else if (state.quickLogMode == QuickLogModeUi.PRESET && kindUi.supportsQuickPreset) {
+            val value = requireNotNull(presetValue(state)) { presetHint(kindUi) }
+            val index = savedPresets.indexOfFirst { it.id == existing?.quickAdd?.defaultPresetId }
+            val previous = savedPresets.getOrNull(index) ?: QuickPreset(label = "Quick add")
+            val preset = previous.copy(values = previous.values + (fields.single().id to value))
+            if (index >= 0) savedPresets[index] = preset else savedPresets.add(preset)
+            QuickAddConfig(QuickAddMode.DEFAULT_PRESET, preset.id)
+        } else {
+            QuickAddConfig(if (kind == TrackerKind.GROUP) QuickAddMode.OPEN_EDITOR else QuickAddMode.AUTO)
         }
         val now = Instant.now()
         val definition = TrackerDefinition(
-            id = existing?.id ?: newId(),
+            id = existing?.id ?: state.trackerId,
             name = state.name.trim(),
             description = existing?.description,
             kind = kind,
@@ -358,19 +373,9 @@ internal object TrackerBuilderLogic {
                 showEmptyDays = state.calendarShowEmptyDays,
             ),
             order = existing?.order ?: 0,
-            fields = fields,
-            presets = preset?.let(::listOf).orEmpty(),
-            quickAdd = QuickAddConfig(
-                mode = if (kind == TrackerKind.GROUP) {
-                    QuickAddMode.OPEN_EDITOR
-                } else if (kind in setOf(TrackerKind.TIMESTAMP, TrackerKind.COUNTER)) {
-                    QuickAddMode.AUTO
-                } else when (state.quickLogMode) {
-                    QuickLogModeUi.SMART -> QuickAddMode.AUTO
-                    QuickLogModeUi.PRESET -> if (preset == null) QuickAddMode.OPEN_EDITOR else QuickAddMode.DEFAULT_PRESET
-                },
-                defaultPresetId = preset?.id,
-            ),
+            fields = fieldsWithHistory(fields, previousFields, now),
+            presets = savedPresets,
+            quickAdd = quickAdd,
             archivedAt = existing?.archivedAt,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now,
@@ -379,34 +384,59 @@ internal object TrackerBuilderLogic {
         return definition
     }
 
-    private fun buildPreset(
-        state: TrackerBuilderUiState,
-        kind: TrackerKind,
+    private fun fieldsWithHistory(
         fields: List<TrackerField>,
-    ): QuickPreset? {
-        if (state.quickLogMode != QuickLogModeUi.PRESET || state.quickPreset.isBlank()) return null
-        val field = fields.singleOrNull() ?: return null
+        previous: Map<String, TrackerField>,
+        now: Instant,
+    ): List<TrackerField> {
+        val fieldIds = fields.mapTo(mutableSetOf()) { it.id }
+        val archived = previous.values.filterNot { it.id in fieldIds }.map { it.copy(archivedAt = it.archivedAt ?: now) }
+        return fields.map { field ->
+            val optionIds = field.options.mapTo(mutableSetOf()) { it.id }
+            val archivedOptions = previous[field.id]?.options.orEmpty().filterNot { it.id in optionIds }
+                .map { it.copy(archivedAt = it.archivedAt ?: now) }
+            field.copy(options = field.options + archivedOptions)
+        } + archived
+    }
+
+    private fun presetValue(state: TrackerBuilderUiState): FieldValue? {
         val raw = state.quickPreset.trim()
-        val value = when (kind) {
-            TrackerKind.VALUE -> parseDecimalInput(raw)?.takeIf { it.isFinite() }?.let(FieldValue::Decimal)
-            TrackerKind.COUNTER -> raw.toLongOrNull()?.let(FieldValue::Integer)
-            TrackerKind.BOOLEAN -> when (raw.lowercase()) {
+        if (raw.isEmpty()) return null
+        return when (state.kind) {
+            TrackerKindUi.NUMBER -> parseDecimalInput(raw)?.takeIf { it.isFinite() }?.let(FieldValue::Decimal)
+            TrackerKindUi.BOOLEAN -> when (raw.lowercase()) {
                 "true", "yes", "1" -> FieldValue.BooleanValue(true)
                 "false", "no", "0" -> FieldValue.BooleanValue(false)
                 else -> null
             }
-            TrackerKind.ENUM, TrackerKind.RADIO -> field.options.firstOrNull {
-                it.label.equals(raw, ignoreCase = true) && it.payloadKind == EnumPayloadKind.NONE
+            TrackerKindUi.CHOICE, TrackerKindUi.RATING -> state.options.firstOrNull {
+                it.label.trim().equals(raw, ignoreCase = true) && it.payloadKind == BuilderPayloadKindUi.NONE
             }?.let { FieldValue.Choice(it.id) }
-            TrackerKind.DURATION -> parseDuration(raw, field.unit)?.let(FieldValue::DurationValue)
+            TrackerKindUi.DURATION -> parseDurationInput(raw, state.unit)?.let(FieldValue::DurationValue)
             else -> null
-        } ?: return null
-        return QuickPreset(label = "Quick add", values = mapOf(field.id to value))
+        }
     }
 
-    private fun recalculate(state: TrackerBuilderUiState) = state.copy(canContinue = canContinue(state))
+    private fun presetHint(kind: TrackerKindUi): String = when (kind) {
+        TrackerKindUi.NUMBER -> "Enter a finite number for the one-tap value."
+        TrackerKindUi.DURATION -> "Enter a nonnegative duration in the tracker's unit or as hours:minutes."
+        TrackerKindUi.BOOLEAN -> "Enter Yes or No."
+        TrackerKindUi.CHOICE -> "Enter the name of a choice that needs no additional value."
+        else -> "Enter the name of a rating option."
+    }
 
-    private fun canContinue(state: TrackerBuilderUiState): Boolean = when (state.step) {
+    private fun recalculate(state: TrackerBuilderUiState): TrackerBuilderUiState {
+        val kind = state.kind
+        val presetError = if (kind?.supportsQuickPreset == true &&
+            state.quickLogMode == QuickLogModeUi.PRESET &&
+            (state.editingTrackerId == null || state.quickAddEdited) && presetValue(state) == null
+        ) {
+            presetHint(kind)
+        } else null
+        return state.copy(quickPresetError = presetError, canContinue = canContinue(state, presetError))
+    }
+
+    private fun canContinue(state: TrackerBuilderUiState, presetError: String?): Boolean = when (state.step) {
         0 -> state.name.isNotBlank() && state.kind != null
         1 -> when (state.kind) {
             TrackerKindUi.CHOICE -> state.options.isNotEmpty() && state.options.all {
@@ -421,12 +451,14 @@ internal object TrackerBuilderLogic {
                 }
             }
             TrackerKindUi.NUMBER, TrackerKindUi.DURATION -> parseStep(state.numericInputStep) != null
+            TrackerKindUi.COUNTER -> state.validCounterDelta != null
             else -> true
         }
-        else -> true
+        else -> presetError == null
     }
 
     private fun validationMessage(state: TrackerBuilderUiState) = when {
+        state.step >= 2 && state.quickPresetError != null -> state.quickPresetError
         state.name.isBlank() -> "Give this tracker a name"
         state.kind == null -> "Choose what you want to track"
         state.kind == TrackerKindUi.RATING && state.options.size < 2 -> "Add at least two rating options"
@@ -632,27 +664,10 @@ internal object TrackerBuilderLogic {
         is FieldValue.Decimal -> value.toString()
         is FieldValue.Integer -> value.toString()
         is FieldValue.BooleanValue -> if (value) "Yes" else "No"
-        is FieldValue.DurationValue -> value.toMinutes().toString()
+        is FieldValue.DurationValue -> value.toInputAmount(field?.unit).toPlainString()
         is FieldValue.Text -> value
         is FieldValue.Choice -> field?.options?.firstOrNull { it.id == optionId }?.label ?: optionId
         is FieldValue.Timestamp -> value.localDate.toString()
-    }
-
-    private fun parseDuration(raw: String, unit: String?): java.time.Duration? {
-        val trimmed = raw.trim()
-        if (":" in trimmed) {
-            val parts = trimmed.split(':').map { it.toLongOrNull() ?: return null }
-            if (parts.size != 2 || parts[0] < 0 || parts[1] !in 0..59) return null
-            return java.time.Duration.ofHours(parts[0]).plusMinutes(parts[1])
-        }
-        val amount = parseDecimalInput(trimmed)?.takeIf { it.isFinite() && it >= 0 } ?: return null
-        val secondsPerUnit = when (unit?.trim()?.lowercase()) {
-            "s", "sec", "secs", "second", "seconds" -> 1.0
-            "h", "hr", "hrs", "hour", "hours" -> 3_600.0
-            "d", "day", "days" -> 86_400.0
-            else -> 60.0
-        }
-        return java.time.Duration.ofMillis((amount * secondsPerUnit * 1_000).toLong())
     }
 
     private fun <T> List<T>.update(id: String, transform: (T) -> T): List<T> where T : Any = map { value ->

@@ -3,6 +3,7 @@ package dev.opentrack.app.ui.chart
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,12 +41,23 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
 import dev.opentrack.app.ui.model.CalendarGridUi
 import dev.opentrack.app.ui.model.ChartBarUi
 import dev.opentrack.app.ui.model.ChartPointUi
@@ -184,11 +195,13 @@ fun SignalLineChart(
 ) {
     val sorted = remember(points) { points.sortedBy { it.x } }
     var selectedIndex by remember(points) { mutableIntStateOf(if (points.isEmpty()) -1 else points.lastIndex) }
+    val selected = sorted.getOrNull(selectedIndex)
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = summary },
+        modifier = modifier.inspectableChart(
+            summary, selected?.let { "${it.label}, ${it.valueLabel}" }, selectedIndex, sorted.size,
+        ) { selectedIndex = it },
     ) {
-        if (selectedIndex in sorted.indices) {
-            val selected = sorted[selectedIndex]
+        if (selected != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -198,7 +211,7 @@ fun SignalLineChart(
                     text = selected.valueLabel,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = color,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = selected.label,
@@ -215,11 +228,10 @@ fun SignalLineChart(
                 .pointerInput(sorted) {
                     detectTapGestures { tap ->
                         if (sorted.isNotEmpty() && size.width > 0) {
-                            val ratio = (tap.x / size.width).coerceIn(0f, 1f)
-                            val minX = sorted.first().x
-                            val maxX = sorted.last().x
-                            val tappedX = minX + ((maxX - minX) * ratio)
-                            selectedIndex = sorted.indices.minByOrNull { abs(sorted[it].x - tappedX) } ?: -1
+                            val pointsOnScreen = sorted.toOffsets(size.width.toFloat(), size.height.toFloat(), 8.dp.toPx())
+                            selectedIndex = pointsOnScreen.indices.minWith(
+                                compareBy({ abs(pointsOnScreen[it].x - tap.x) }, { abs(pointsOnScreen[it].y - tap.y) }),
+                            )
                         }
                     }
                 },
@@ -278,22 +290,28 @@ fun SignalMultiLineChart(
             .filter { it.points.isNotEmpty() }
     }
     val allPoints = remember(visibleSeries) { visibleSeries.flatMap { it.points } }
-    var selectedX by remember(allPoints) { mutableStateOf(allPoints.maxOfOrNull { it.x }) }
+    val positions = remember(allPoints) { allPoints.map { it.x }.distinct().sorted() }
+    var selectedIndex by remember(positions) { mutableIntStateOf(positions.lastIndex) }
+    val selectedX = positions.getOrNull(selectedIndex)
     val selectedValues = remember(visibleSeries, selectedX) {
-        visibleSeries.mapNotNull { item ->
-            item.points.firstOrNull { point -> point.x == selectedX }?.let { item to it }
+        visibleSeries.flatMap { item ->
+            item.points.filter { it.x == selectedX }.map { item to it }
+        }
+    }
+    val selectedDescription = selectedValues.firstOrNull()?.let { (_, first) ->
+        selectedValues.joinToString(prefix = "${first.label}, ") { (item, point) ->
+            listOfNotNull(item.label, point.valueLabel, item.unit).joinToString(" ")
+        }
+    }
+    val chartDescription = buildString {
+        append(summary)
+        visibleSeries.forEach { item ->
+            append(". ").append(item.label)
+            item.unit?.takeIf { it.isNotBlank() }?.let { append(" in ").append(it) }
         }
     }
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = buildString {
-                append(summary)
-                visibleSeries.forEach { item ->
-                    append(". ").append(item.label)
-                    item.unit?.takeIf { it.isNotBlank() }?.let { append(" in ").append(it) }
-                }
-            }
-        },
+        modifier = modifier.inspectableChart(chartDescription, selectedDescription, selectedIndex, positions.size) { selectedIndex = it },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         selectedValues.firstOrNull()?.let { (_, point) ->
@@ -313,7 +331,7 @@ fun SignalMultiLineChart(
                     listOf(point.valueLabel, item.unit).filterNotNull().joinToString(" "),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = item.color,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -321,13 +339,13 @@ fun SignalMultiLineChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(180.dp)
-                .pointerInput(allPoints) {
+                .pointerInput(positions) {
                     detectTapGestures { tap ->
-                        if (allPoints.isNotEmpty() && size.width > 0) {
-                            val minX = allPoints.minOf { it.x }
-                            val maxX = allPoints.maxOf { it.x }
+                        if (positions.isNotEmpty() && size.width > 0) {
+                            val minX = positions.first()
+                            val maxX = positions.last()
                             val tappedX = minX + (maxX - minX) * (tap.x / size.width).coerceIn(0f, 1f)
-                            selectedX = allPoints.minByOrNull { abs(it.x - tappedX) }?.x
+                            selectedIndex = positions.indices.minBy { abs(positions[it] - tappedX) }
                         }
                     }
                 },
@@ -381,6 +399,36 @@ fun SignalMultiLineChart(
             }
         }
     }
+}
+
+private fun Modifier.inspectableChart(
+    summary: String,
+    selection: String?,
+    index: Int,
+    size: Int,
+    select: (Int) -> Unit,
+): Modifier {
+    fun move(delta: Int): Boolean {
+        val next = index + delta
+        if (next !in 0 until size) return false
+        select(next)
+        return true
+    }
+    return semantics(mergeDescendants = true) {
+        contentDescription = summary
+        selection?.let { stateDescription = it }
+        liveRegion = LiveRegionMode.Polite
+        customActions = buildList {
+            if (index > 0) add(CustomAccessibilityAction("Previous point") { move(-1) })
+            if (index < size - 1) add(CustomAccessibilityAction("Next point") { move(1) })
+        }
+    }.onKeyEvent { event ->
+        event.type == KeyEventType.KeyDown && when (event.key) {
+            Key.DirectionLeft -> move(-1)
+            Key.DirectionRight -> move(1)
+            else -> false
+        }
+    }.focusable(enabled = size > 0)
 }
 
 @Composable
@@ -494,23 +542,44 @@ fun SignalCalendarHeatmap(
     summary: String,
     color: Color,
     modifier: Modifier = Modifier,
-    maxCellSize: Dp = 28.dp,
+    compact: Boolean = true,
     gap: Dp = 5.dp,
 ) {
     BoxWithConstraints(modifier.semantics { contentDescription = summary }) {
-        val availableCellSize = (maxWidth - gap * (grid.columns - 1)) / grid.columns
-        val cellSize = minOf(maxCellSize, availableCellSize.coerceAtLeast(12.dp))
-        val rows = remember(grid.days, grid.columns) { grid.days.chunked(grid.columns) }
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            if (grid.showWeekdayHeader) {
+        val labelStyle = MaterialTheme.typography.labelMedium
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val labels = remember(grid) {
+            buildList {
+                if (grid.showWeekdayHeader) addAll(grid.weekdayLabels.distinct())
+                if (grid.showDayNumber) add("28")
+                if (grid.showCount) add((grid.days.maxOfOrNull { it.count } ?: 0).toString())
+            }
+        }
+        val labelWidth = with(density) {
+            (labels.maxOfOrNull { measurer.measure(it, style = labelStyle.copy(fontWeight = FontWeight.Bold)).size.width } ?: 0).toDp()
+        }
+        val lineHeight = with(density) { measurer.measure("28", style = labelStyle).size.height.toDp() }
+        val minCellWidth = if (compact) 12.dp else maxOf(24.dp, labelWidth + 4.dp)
+        val columns = if (grid.columns > 7 && minCellWidth * grid.columns + gap * (grid.columns - 1) > maxWidth) 7 else grid.columns
+        val availableWidth = (maxWidth - gap * (columns - 1)) / columns
+        val maxCellWidth = if (compact) 18.dp else maxOf(40.dp, minCellWidth)
+        val cellWidth = availableWidth.coerceIn(minCellWidth, maxCellWidth)
+        val labelLines = (if (grid.showDayNumber) 1 else 0) + (if (grid.showCount) 1 else 0)
+        val labeledHeight = lineHeight * labelLines + 4.dp
+        val showLabels = !compact || (cellWidth >= labelWidth + 4.dp && cellWidth >= labeledHeight)
+        val cellHeight = if (showLabels) maxOf(cellWidth, labeledHeight) else cellWidth
+        val rows = remember(grid.days, columns) { grid.days.chunked(columns) }
+        val overflow = if (availableWidth < minCellWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+        Column(modifier = overflow, verticalArrangement = Arrangement.spacedBy(gap)) {
+            if (grid.showWeekdayHeader && cellWidth >= labelWidth) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    grid.weekdayLabels.forEach { label ->
-                        Box(Modifier.width(cellSize), contentAlignment = Alignment.Center) {
+                    grid.weekdayLabels.take(columns).forEach { label ->
+                        Box(Modifier.width(cellWidth), contentAlignment = Alignment.Center) {
                             Text(
                                 label,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
+                                style = labelStyle,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -527,7 +596,7 @@ fun SignalCalendarHeatmap(
                         }
                         Box(
                             Modifier
-                                .size(cellSize)
+                                .size(width = cellWidth, height = cellHeight)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(background)
                                 .then(
@@ -536,22 +605,20 @@ fun SignalCalendarHeatmap(
                                 )
                                 .semantics { contentDescription = day.contentDescription },
                         ) {
-                            if (day.visible && grid.showDayNumber) {
+                            if (showLabels && day.visible && grid.showDayNumber) {
                                 Text(
                                     day.dayNumber,
                                     modifier = Modifier.align(Alignment.TopStart).padding(start = 2.dp),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 8.sp,
-                                    lineHeight = 9.sp,
+                                    style = labelStyle,
                                 )
                             }
-                            if (day.visible && grid.showCount && day.count > 0) {
+                            if (showLabels && day.visible && grid.showCount && day.count > 0) {
                                 Text(
                                     day.count.toString(),
                                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 2.dp),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 8.sp,
-                                    lineHeight = 9.sp,
+                                    style = labelStyle,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -565,34 +632,23 @@ fun SignalCalendarHeatmap(
 
 private fun List<ChartPointUi>.toOffsets(width: Float, height: Float, inset: Float): List<Offset> {
     if (isEmpty()) return emptyList()
-    val minX = minOf { it.x }
-    val maxX = maxOf { it.x }
-    val minY = minOf { it.y }
-    val maxY = maxOf { it.y }
-    val xSpan = (maxX - minX).takeIf { abs(it) > 0.0001f } ?: 1f
-    val ySpan = (maxY - minY).takeIf { abs(it) > 0.0001f } ?: 1f
-    return map { point ->
-        Offset(
-            x = if (size == 1) width / 2f else ((point.x - minX) / xSpan) * width,
-            y = inset + (1f - ((point.y - minY) / ySpan)) * (height - inset * 2),
-        )
-    }
+    return toOffsets(width, height, inset, minOf { it.x }, maxOf { it.x }, minOf { it.y }, maxOf { it.y })
 }
 
 private fun List<ChartPointUi>.toOffsets(
     width: Float,
     height: Float,
     inset: Float,
-    minX: Float,
-    maxX: Float,
+    minX: Double,
+    maxX: Double,
     minY: Float,
     maxY: Float,
 ): List<Offset> {
-    val xSpan = (maxX - minX).takeIf { abs(it) > 0.0001f } ?: 1f
+    val xSpan = maxX - minX
     val ySpan = (maxY - minY).takeIf { abs(it) > 0.0001f } ?: 1f
     return map { point ->
         Offset(
-            x = if (abs(maxX - minX) <= 0.0001f) width / 2f else ((point.x - minX) / xSpan) * width,
+            x = if (xSpan == 0.0) width / 2f else ((point.x - minX) / xSpan).toFloat() * width,
             y = inset + (1f - ((point.y - minY) / ySpan)) * (height - inset * 2),
         )
     }

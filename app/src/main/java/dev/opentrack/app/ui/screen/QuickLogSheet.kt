@@ -37,7 +37,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +59,7 @@ import dev.opentrack.app.ui.model.QuickLogOptionUi
 import dev.opentrack.app.ui.model.QuickLogUiState
 import dev.opentrack.app.ui.model.NumericInputModeUi
 import dev.opentrack.app.ui.model.TrackerKindUi
+import dev.opentrack.app.ui.model.signedCounterLabel
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -248,14 +248,10 @@ private fun OptionSelector(options: List<QuickLogOptionUi>, accent: Color, onSel
 
 @Composable
 private fun CounterBody(state: QuickLogUiState, onAction: (QuickLogAction) -> Unit) {
-    var deltaInput by remember(state.trackerId, state.editingEntryId) { mutableStateOf(state.counterDelta.toString()) }
-    LaunchedEffect(state.counterDelta) {
-        if (deltaInput.toIntOrNull() != state.counterDelta) deltaInput = state.counterDelta.toString()
-    }
     Card(colors = CardDefaults.cardColors(containerColor = state.accent.copy(alpha = 0.12f))) {
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Signed change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(state.counterDelta.signedLabel(), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text(state.counterDelta.signedCounterLabel(), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { onAction(QuickLogAction.CounterDecrement) }) {
                     Icon(Icons.Rounded.Remove, "Subtract from counter")
@@ -267,11 +263,9 @@ private fun CounterBody(state: QuickLogUiState, onAction: (QuickLogAction) -> Un
                 }
             }
             OutlinedTextField(
-                value = deltaInput,
-                onValueChange = { raw ->
-                    deltaInput = raw
-                    raw.toIntOrNull()?.let { onAction(QuickLogAction.CounterDeltaChanged(it)) }
-                },
+                value = state.counterDelta,
+                onValueChange = { onAction(QuickLogAction.CounterDeltaChanged(it)) },
+                isError = state.counterDelta.toLongOrNull() == null,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Manual signed change") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
@@ -300,6 +294,9 @@ private fun GroupField(field: QuickLogFieldUi, accent: Color, onAction: (QuickLo
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(field.label + if (field.required) " *" else "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 OptionSelector(field.options, accent) { onAction(QuickLogAction.FieldOptionSelected(field.id, it)) }
+                if (!field.required && field.options.any { it.selected }) {
+                    TextButton(onClick = { onAction(QuickLogAction.ClearField(field.id)) }) { Text("Clear ${field.label}") }
+                }
                 field.options.firstOrNull {
                     it.selected && it.payloadKind != BuilderPayloadKindUi.NONE
                 }?.let { selected ->
@@ -340,6 +337,9 @@ private fun GroupField(field: QuickLogFieldUi, accent: Color, onAction: (QuickLo
                         Text(field.value.ifBlank { field.placeholder.ifBlank { "Choose date or time" } }, Modifier.weight(1f).padding(horizontal = 10.dp))
                         Icon(Icons.Rounded.Edit, "Edit ${field.label}")
                     }
+                }
+                if (!field.required && field.value.isNotBlank()) {
+                    TextButton(onClick = { onAction(QuickLogAction.ClearField(field.id)) }) { Text("Clear ${field.label}") }
                 }
                 field.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
@@ -460,13 +460,11 @@ private fun quickLogPrompt(kind: TrackerKindUi) = when (kind) {
     TrackerKindUi.DURATION -> "Enter a duration"
 }
 
-private fun saveLabel(kind: TrackerKindUi, delta: Int) = when (kind) {
+private fun saveLabel(kind: TrackerKindUi, delta: String) = when (kind) {
     TrackerKindUi.MOMENT -> "Record now"
-    TrackerKindUi.COUNTER -> "Apply ${delta.signedLabel()}"
+    TrackerKindUi.COUNTER -> "Apply ${delta.signedCounterLabel()}"
     else -> "Save entry"
 }
-
-private fun Int.signedLabel() = if (this >= 0) "+$this" else toString()
 
 private fun BuilderPayloadKindUi.inputLabel() = when (this) {
     BuilderPayloadKindUi.NONE -> "Attached value"
